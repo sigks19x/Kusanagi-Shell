@@ -123,6 +123,18 @@ namespace kusanagi::sp {
       g->add<Row>("Compositor effects off", "blur, shadows and animations — the biggest GPU win",
                   std::make_unique<Switch>(bind("gamemode.effects")))
           ->showIf([]() { return compositors::isMango() || compositors::isHyprland(); });
+      // s9wm only: VRR (FreeSync/G-Sync) on the game's monitor while game mode is on. Off by default, since some VA
+      // panels flicker with VRR at low frame rates.
+      g->add<Row>("Variable refresh rate", "FreeSync / G-Sync on the game's monitor: no tearing, no added lag",
+                  std::make_unique<Switch>(Binding{
+                      .get = []() -> json { return get<bool>("gamemode.vrr", false); },
+                      .set = [](const json& v) {
+                        set("gamemode.vrr", truthy(v));
+                        spawn({std::string(compositors::mangoIpcTool()), "dispatch",
+                               std::string("setoption,gamemode_vrr,") + (truthy(v) ? "1" : "0")});
+                      },
+                  }))
+          ->showIf([]() { return compositors::isS9wm(); });
       g->add<Row>("Performance CPU governor", "feral gamemode for as long as it's on", std::make_unique<Switch>(bind("gamemode.feral")));
       g->add<Row>("Quiet shell", "bar stats stop polling, song marquee and wallpaper slideshow pause",
                   std::make_unique<Switch>(bind("gamemode.quiet")));

@@ -7,9 +7,9 @@
 #include "render/scene/node.h"
 #include "ui/controls/context_menu.h"
 #include "ui/controls/scroll_view.h"
-#include "ui/dialogs/layer_popup_host.h"
+#include "shell/dialogs/layer_popup_host.h"
 #include "ui/popup_chrome.h"
-#include "wayland/hyprland/focus_grab_service.h"
+#include "shell/wayland/hyprland/focus_grab_service.h"
 #include "system/icon_resolver.h"
 #include "wayland/popup_surface.h"
 
@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+struct zwlr_layer_surface_v1;
 class ConfigService;
 class InputArea;
 class RenderContext;

@@ -56,8 +56,28 @@ category = "compositor"
 name = "Hyprland"
 category = "compositor"
 
+[catalog.librewolf]
+name = "LibreWolf"
+category = "browser"
+
+[catalog.firefox]
+name = "Firefox"
+category = "browser"
+
+[catalog.neovim]
+name = "Neovim"
+category = "editor"
+
+[catalog.vscode]
+name = "VS Code"
+category = "editor"
+
 [catalog.mango]
 name = "Mango"
+category = "compositor"
+
+[catalog.s9wm]
+name = "s9wm"
 category = "compositor"
 
 [catalog.qt]
@@ -135,6 +155,7 @@ undo_hook = "bash '{{ config_dir }}/gtk/undo-gtk4.sh'"
 [templates.helix]
 input_path = "./helix/helix.toml"
 output_path = "$XDG_CONFIG_HOME/helix/themes/kusanagi.toml"
+post_hook = "bash '{{ config_dir }}/helix/apply.sh'"
 undo_hook = "bash '{{ config_dir }}/helix/undo.sh'"
 
 [templates.kcolorscheme]
@@ -167,11 +188,41 @@ output_path_dynamic = "bash '{{ config_dir }}/hyprland/apply.sh' output"
 post_hook = "bash '{{ config_dir }}/hyprland/apply.sh' apply"
 undo_hook = "bash '{{ config_dir }}/hyprland/undo.sh'"
 
+[templates.librewolf]
+input_path = "./librewolf/librewolf.css"
+output_path = "$XDG_CACHE_HOME/kusanagi/librewolf.css"
+post_hook = "bash '{{ config_dir }}/librewolf/apply.sh'"
+undo_hook = "bash '{{ config_dir }}/librewolf/undo.sh'"
+
+[templates.firefox]
+input_path = "./librewolf/librewolf.css"
+output_path = "$XDG_CACHE_HOME/kusanagi/firefox.css"
+post_hook = "bash '{{ config_dir }}/firefox/apply.sh'"
+undo_hook = "bash '{{ config_dir }}/firefox/undo.sh'"
+
+[templates.neovim]
+input_path = "./neovim/kusanagi.lua"
+output_path = "$XDG_CONFIG_HOME/nvim/colors/kusanagi.lua"
+post_hook = "bash '{{ config_dir }}/neovim/apply.sh'"
+undo_hook = "bash '{{ config_dir }}/neovim/undo.sh'"
+
+[templates.vscode]
+input_path = "./vscode/kusanagi-color-theme.json"
+output_path = "$XDG_CACHE_HOME/kusanagi/vscode-theme.json"
+post_hook = "bash '{{ config_dir }}/vscode/apply.sh'"
+undo_hook = "bash '{{ config_dir }}/vscode/undo.sh'"
+
 [templates.mango]
 input_path = "./mango/mango.conf"
 output_path = "$XDG_CONFIG_HOME/mango/kusanagi.conf"
 post_hook = "bash '{{ config_dir }}/mango/apply.sh'"
 undo_hook = "bash '{{ config_dir }}/mango/undo.sh'"
+
+[templates.s9wm]
+input_path = "./s9wm/s9wm.conf"
+output_path = "$XDG_CONFIG_HOME/s9wm/kusanagi-colors.conf"
+post_hook = "bash '{{ config_dir }}/s9wm/apply.sh'"
+undo_hook = "bash '{{ config_dir }}/s9wm/undo.sh'"
 
 [templates.qt]
 input_path = "./qt/qtct.conf"

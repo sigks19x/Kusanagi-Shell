@@ -5,6 +5,8 @@
 #include "core/timer_manager.h"
 #include "render/core/renderer.h"
 #include "shell/control_center/control_center_services.h"
+#include "core/deferred_call.h"
+#include "shell/kusanagi/settings/sp_display_map.h"
 #include "shell/kusanagi/settings/sp_kit.h"
 #include "shell/kusanagi/settings/sp_pages.h"
 #include "shell/kusanagi/wm_layout.h"
@@ -201,7 +203,13 @@ namespace kusanagi::sp {
     });
 
     {
-      auto* g = page.add<Group>("Monitors");
+      auto* g = page.add<Group>("Connected displays", "", 0xf0379);
+      g->bindHint([state]() {
+        const auto ms = monitorsOf(*state);
+        if (ms.empty()) return std::string("No monitors reported yet.");
+        return std::to_string(ms.size()) + (ms.size() == 1 ? " display, as " : " displays, arranged as ") + wm::name() + " has them.";
+      });
+      g->add<DisplayMap>([state]() { return monitorsOf(*state); });
       g->add<Repeater>(
           [state]() {
             // One key per monitor and what it shows, so a changed mode rebuilds the line.
@@ -225,7 +233,7 @@ namespace kusanagi::sp {
     }
 
     {
-      auto* g = page.add<Group>("Brightness", "The screens' own backlight — a laptop panel, and monitors over their cable (DDC/CI).");
+      auto* g = page.add<Group>("Brightness", "The screens' own backlight — a laptop panel, and monitors over their cable (DDC/CI).", 0xf00e0);
       g->add<Repeater>(
           []() {
             std::vector<std::string> keys;
@@ -319,7 +327,7 @@ namespace kusanagi::sp {
     }
 
     if (wm::canSetLayout()) {
-      auto* g = page.add<Group>("Windows", "Gaps and borders, applied to " + wm::name() + " as you drag.");
+      auto* g = page.add<Group>("Windows", "Gaps and borders, applied to " + wm::name() + " as you drag.", 0xf05af);
       g->add<Row>("Set from Kusanagi",
                   std::make_unique<Switch>(Binding{
                       .get = []() -> json { return get<bool>("windows.override", false); },
@@ -347,7 +355,7 @@ namespace kusanagi::sp {
     }
 
     {
-      auto* g = page.add<Group>("Night light", "Warmer colours for the evening (gammastep).");
+      auto* g = page.add<Group>("Night light", "Warmer colours for the evening (gammastep).", 0xf0594);
       g->add<Row>("On", std::make_unique<Switch>(Binding{
                             .get = [state]() -> json { return state->night; },
                             .set = [state](const json& v) { setNight(state, truthy(v)); },
@@ -367,6 +375,23 @@ namespace kusanagi::sp {
                          .fromUnit = [](float u) -> json { return static_cast<int>(std::lround((6500.0F - u * 4000.0F) / 100.0F)) * 100; },
                          .text = [](const json& v) { return std::to_string(v.is_number() ? v.get<int>() : 4500) + "K"; },
                      });
+    }
+
+    {
+      auto* g = page.add<Group>("Session", "What happens when you step away — the same settings as Lock & power.", 0xf04b2);
+      const auto seg = [](const char* path, std::vector<Option> options) {
+        return std::make_unique<Segmented>(bind(path), std::move(options), 340.0F);
+      };
+      g->add<Row>("Handle idle", "lock, screens off and suspend run only while this is on", std::make_unique<Switch>(bind("idle.enabled")));
+      g->add<Row>("Lock after", seg("idle.lock", {{"Never", 0}, {"3 min", 3}, {"5 min", 5}, {"10 min", 10}, {"20 min", 20}}))
+          ->enabledIf([]() { return get<bool>("idle.enabled", false); });
+      g->add<Row>("Screens off after", seg("idle.screenOff", {{"Never", 0}, {"5 min", 5}, {"10 min", 10}, {"15 min", 15}, {"30 min", 30}}))
+          ->enabledIf([]() { return get<bool>("idle.enabled", false); });
+      g->add<Row>("Suspend after", seg("idle.suspend", {{"Never", 0}, {"30 min", 30}, {"1 h", 60}, {"2 h", 120}}))
+          ->enabledIf([]() { return get<bool>("idle.enabled", false); });
+      auto* row = g->add<HRow>(8.0F);
+      row->add<Chip>("Lock & power", 0xf033e)->onClick([]() { DeferredCall::callLater([]() { (void)ipc("kusanagi-settings page lock"); }); });
+      row->add<Chip>("Game mode", 0xf0297)->onClick([]() { DeferredCall::callLater([]() { (void)ipc("kusanagi-settings page gamemode"); }); });
     }
   }
 

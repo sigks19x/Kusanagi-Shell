@@ -128,7 +128,7 @@ namespace {
       return *this;
     }
 
-    [[nodiscard]] PolkitIdentity* get() const noexcept { return m_identity; }
+    PolkitIdentity* get() const noexcept { return m_identity; }
 
   private:
     PolkitIdentity* m_identity = nullptr;
@@ -139,7 +139,6 @@ namespace {
     std::string message;
     std::string iconName;
     std::string cookie;
-    bool isInternal = false;
     std::vector<IdentityRef> identities;
     GTask* task = nullptr;
     GCancellable* cancellable = nullptr;
@@ -231,7 +230,7 @@ static void kusanagi_polkit_listener_initiate_authentication(
     PolkitDetails* /*details*/, const gchar* cookie, GList* identities, GCancellable* cancellable,
     GAsyncReadyCallback callback, gpointer user_data
 ) noexcept {
-  guardPolkitCallback("initiate_authentication", [&]() {
+  guardPolkitCallback("initiate_authentication", [&] {
     auto* self = reinterpret_cast<KusanagiPolkitListener*>(listener);
     auto request = std::make_unique<InternalAuthRequest>();
     request->actionId = action_id != nullptr ? action_id : "";
@@ -274,7 +273,7 @@ static gboolean kusanagi_polkit_listener_initiate_authentication_finish(
 }
 
 static void kusanagi_polkit_request_cancelled(GCancellable* /*cancellable*/, gpointer user_data) noexcept {
-  guardPolkitCallback("request_cancelled", [&]() {
+  guardPolkitCallback("request_cancelled", [&] {
     auto* request = static_cast<InternalAuthRequest*>(user_data);
     request->cancelHandlerId = 0;
     auto* source = G_IS_TASK(request->task) ? g_task_get_source_object(request->task) : nullptr;
@@ -294,7 +293,6 @@ struct PolkitAgent::Impl {
   PolkitAgentSession* session = nullptr;
   GMainContext* context = nullptr;
   GCancellable* registerCancellable = nullptr;
-  bool m_nextInternal = false;
   bool starting = false;
   bool registered = false;
   std::unique_ptr<InternalAuthRequest> pending;
@@ -305,6 +303,8 @@ struct PolkitAgent::Impl {
   bool responseVisible = false;
   std::optional<std::size_t> preferredIdentity; // Set by selectIdentity().
   std::uint32_t failures = 0;
+  bool responseSubmitted = false;
+  std::string sessionError;
   std::string inputPrompt;
   std::string supplementaryMessage;
   bool supplementaryError = false;
@@ -340,7 +340,7 @@ struct PolkitAgent::Impl {
   }
 
   static void sessionReadyTrampoline(GObject* source, GAsyncResult* result, gpointer userData) noexcept {
-    guardPolkitCallback("sessionReady", [&]() {
+    guardPolkitCallback("sessionReady", [&] {
       auto* self = static_cast<Impl*>(userData);
       self->onSessionReady(source, result);
     });
@@ -467,26 +467,26 @@ struct PolkitAgent::Impl {
 
   static void
   completedCallback(PolkitAgentSession* /*session*/, gboolean gainedAuthorization, gpointer userData) noexcept {
-    guardPolkitCallback("completed", [&]() {
+    guardPolkitCallback("completed", [&] {
       static_cast<Impl*>(userData)->handleCompleted(gainedAuthorization != FALSE);
     });
   }
 
   static void
   requestCallback(PolkitAgentSession* /*session*/, gchar* request, gboolean echoOn, gpointer userData) noexcept {
-    guardPolkitCallback("request", [&]() {
+    guardPolkitCallback("request", [&] {
       static_cast<Impl*>(userData)->handleRequest(request != nullptr ? request : "", echoOn != FALSE);
     });
   }
 
   static void showErrorCallback(PolkitAgentSession* /*session*/, gchar* text, gpointer userData) noexcept {
-    guardPolkitCallback("showError", [&]() {
+    guardPolkitCallback("showError", [&] {
       static_cast<Impl*>(userData)->setSupplementary(text != nullptr ? text : "", true);
     });
   }
 
   static void showInfoCallback(PolkitAgentSession* /*session*/, gchar* text, gpointer userData) noexcept {
-    guardPolkitCallback("showInfo", [&]() {
+    guardPolkitCallback("showInfo", [&] {
       static_cast<Impl*>(userData)->setSupplementary(text != nullptr ? text : "", false);
     });
   }
@@ -500,6 +500,8 @@ struct PolkitAgent::Impl {
   void clearConversationState() {
     responseRequired = false;
     responseVisible = false;
+    responseSubmitted = false;
+    sessionError.clear();
     inputPrompt.clear();
     supplementaryMessage.clear();
     supplementaryError = false;
@@ -532,9 +534,6 @@ struct PolkitAgent::Impl {
       clearPending("Replaced by a newer authentication request", true);
     }
 
-    request->isInternal = m_nextInternal;
-    m_nextInternal = false;
-
     if (request->identities.empty()) {
       kLog.warn("polkit request \"{}\" has no identities", request->actionId);
       request->cancel("Authentication request has no identities");
@@ -559,6 +558,8 @@ struct PolkitAgent::Impl {
     }
 
     stopSession();
+    responseSubmitted = false;
+    sessionError.clear();
 
     // Prefer the identity picked in the UI, then the current user when several wheel members are offered.
     PolkitIdentity* chosen = nullptr;
@@ -615,6 +616,9 @@ struct PolkitAgent::Impl {
   }
 
   void setSupplementary(const std::string& text, bool isError) {
+    if (isError && !text.empty()) {
+      sessionError = text;
+    }
     supplementaryMessage = text;
     supplementaryError = isError;
     emitStateChanged();
@@ -647,11 +651,18 @@ struct PolkitAgent::Impl {
     responseVisible = false;
     inputPrompt.clear();
     ++failures;
-    supplementaryMessage = i18n::tr("auth.polkit.invalid-password");
+    supplementaryMessage = sessionError.empty() ? i18n::tr("auth.polkit.authentication-failed") : sessionError;
     supplementaryError = true;
+    kLog.warn("polkit action \"{}\" failed: {}", pending->actionId, supplementaryMessage);
+
+    // A helper can fail before it ever asks for input (for example, when its
+    // privileged socket is unavailable). Retrying that session cannot fix it.
+    // Keep the request and error visible until the user or authority cancels.
+    const bool retry = responseSubmitted;
+    stopSession();
     emitStateChanged();
 
-    if (!startSession()) {
+    if (retry && !startSession()) {
       kLog.warn("polkit session restart failed for action \"{}\"", pending->actionId);
       clearPending("Failed to restart authentication session");
     }
@@ -673,12 +684,13 @@ struct PolkitAgent::Impl {
     if (response.empty()) {
       return;
     }
-    polkit_agent_session_response(session, response.c_str());
+    responseSubmitted = true;
     responseRequired = false;
     inputPrompt.clear();
     supplementaryMessage = i18n::tr("auth.polkit.authenticating");
     supplementaryError = false;
     emitStateChanged();
+    polkit_agent_session_response(session, response.c_str());
 
     while (g_main_context_pending(context)) {
       g_main_context_iteration(context, FALSE);
@@ -796,7 +808,6 @@ struct PolkitAgent::Impl {
     request.message = pending->message;
     request.iconName = pending->iconName;
     request.cookie = pending->cookie;
-    request.isInternal = pending->isInternal;
     request.identities.reserve(pending->identities.size());
     for (const IdentityRef& identity : pending->identities) {
       request.identities.push_back(toRequestIdentity(identity.get()));
@@ -836,12 +847,6 @@ void PolkitAgent::submitResponse(const std::string& response) {
 void PolkitAgent::cancelRequest() {
   if (m_impl != nullptr) {
     m_impl->cancelRequest();
-  }
-}
-
-void PolkitAgent::markNextRequestInternal() {
-  if (m_impl != nullptr) {
-    m_impl->m_nextInternal = true;
   }
 }
 

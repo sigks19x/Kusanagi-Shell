@@ -89,7 +89,7 @@ LocationService::LocationService(ConfigService& configService, HttpClient& httpC
 
 void LocationService::initialize() {
   m_config = m_configService.config().location;
-  m_configService.addReloadCallback([this]() { onConfigReload(); });
+  m_configService.addReloadCallback([this] { onConfigReload(); });
   loadCache();
   if (networkResolutionConfigured() && !m_resolved) {
     requestRefresh();
@@ -103,10 +103,6 @@ bool LocationService::networkResolutionConfigured() const noexcept {
 }
 
 bool LocationService::resolving() const noexcept { return networkResolutionConfigured() && !m_resolved; }
-
-bool LocationService::hasResolvedLocation() const noexcept {
-  return (m_resolved && resolvedCoordinatesValid()) || (!networkResolutionConfigured() && manualCoordinatesValid());
-}
 
 std::optional<ResolvedLocation> LocationService::resolvedLocation() const noexcept {
   if (m_resolved && resolvedCoordinatesValid()) {
@@ -405,6 +401,13 @@ LocationService::parseGeocodeLookup(std::string_view body, std::string_view addr
 }
 
 std::filesystem::path LocationService::transportCacheDir() {
+  // Per-user: other users cannot write into a shared /tmp directory created by the first user.
+  if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && xdg[0] != '\0') {
+    return std::filesystem::path(xdg) / "kusanagi" / "location";
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    return std::filesystem::path(home) / ".cache" / "kusanagi" / "location";
+  }
   return std::filesystem::path("/tmp") / "kusanagi-location";
 }
 

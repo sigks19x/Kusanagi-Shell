@@ -10,7 +10,7 @@ mkdir -p "$out"
 test ! -e "$stage" || { echo "$stage already exists; use a fresh output directory" >&2; exit 1; }
 export CC="ccache gcc-14" CXX="ccache g++-14"
 meson setup "$build" "$root/native" --prefix=/usr --libdir=lib --buildtype=release \
-  -Dtests=disabled -Druntime=true -Dnative_optimizations=false -Djemalloc=enabled -Db_lto=false
+  -Dtests=disabled -Druntime=true -Dnative_optimizations=false -Djemalloc=enabled -Db_lto=true
 meson compile -C "$build" -j "${KUSANAGI_JOBS:-4}"
 meson install -C "$build" --destdir "$stage" --strip
 python3 "$root/packaging/portable/bundle.py" "$stage"

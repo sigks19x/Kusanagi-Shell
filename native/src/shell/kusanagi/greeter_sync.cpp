@@ -1,7 +1,7 @@
 #include "shell/kusanagi/greeter_sync.h"
 
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "util/file_utils.h"
 

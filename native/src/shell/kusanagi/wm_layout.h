@@ -13,7 +13,7 @@ namespace kusanagi::wm {
   enum class Kind { Mango, Hyprland, Niri, Sway, Labwc, Kde, Dwl, Other };
 
   [[nodiscard]] Kind kind();
-  // "MangoWM", "Hyprland", "niri", "sway", "labwc", "KDE Plasma", "dwl" or "Wayland".
+  // "MangoWM" (or "s9wm"), "Hyprland", "niri", "sway", "labwc", "KDE Plasma", "dwl" or "Wayland".
   [[nodiscard]] std::string name();
   // The compositor's config file, or "" when there's none to open.
   [[nodiscard]] std::string configFile();

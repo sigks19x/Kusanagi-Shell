@@ -392,7 +392,7 @@ namespace kusanagi::sp {
       r->bg->setSize(width, 38.0F);
       if (r->loadedIcon != r->iconPath) {
         r->loadedIcon = r->iconPath;
-        if (!r->iconPath.empty()) (void)r->icon->setSourceFile(renderer, r->iconPath, 44);
+        if (!r->iconPath.empty()) (void)r->icon->setSourceFile(renderer, r->iconPath, {.targetSize = 44});
       }
       r->icon->setSize(22.0F, 22.0F);
       r->icon->setPosition(10.0F, 8.0F);

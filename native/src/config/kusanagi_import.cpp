@@ -2,11 +2,15 @@
 
 #include "config/config_types.h"
 #include "core/log.h"
+#include "scripting/plugin_registry.h"
 #include "shell/bar/widgets/kusanagi_box.h"
 #include "shell/kusanagi/kusanagi_style.h"
+#include "theme/app_palette_export.h"
+#include "theme/fixed_palette.h"
 #include "ui/palette.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -179,22 +183,22 @@ namespace kusanagi::config {
     // same colours: a Kusanagi palette is light or dark by its colours alone.
     void writePalette(const std::filesystem::path& configDir, const Look& l) {
       json mode = json::object();
-      mode["mPrimary"] = hex(l.accent);
-      mode["mOnPrimary"] = hex(l.bg);
-      mode["mSecondary"] = hex(l.accent2);
-      mode["mOnSecondary"] = hex(l.bg);
-      mode["mTertiary"] = hex(l.ok);
-      mode["mOnTertiary"] = hex(l.bg);
-      mode["mError"] = hex(l.danger);
-      mode["mOnError"] = hex(l.bg);
-      mode["mSurface"] = hex(l.bg);
-      mode["mOnSurface"] = hex(l.text);
-      mode["mSurfaceVariant"] = hex(l.card);
-      mode["mOnSurfaceVariant"] = hex(l.dim);
-      mode["mOutline"] = hex(l.faint);
-      mode["mShadow"] = "#000000";
-      mode["mHover"] = hex(mix(l.card, l.text, 0.06));
-      mode["mOnHover"] = hex(l.text);
+      mode["primary"] = hex(l.accent);
+      mode["on_primary"] = hex(l.bg);
+      mode["secondary"] = hex(l.accent2);
+      mode["on_secondary"] = hex(l.bg);
+      mode["tertiary"] = hex(l.ok);
+      mode["on_tertiary"] = hex(l.bg);
+      mode["error"] = hex(l.danger);
+      mode["on_error"] = hex(l.bg);
+      mode["surface"] = hex(l.bg);
+      mode["on_surface"] = hex(l.text);
+      mode["surface_container"] = hex(l.card);
+      mode["on_surface_variant"] = hex(l.dim);
+      mode["outline_variant"] = hex(l.faint);
+      mode["shadow"] = "#000000";
+      mode["hover"] = hex(mix(l.card, l.text, 0.06));
+      mode["on_hover"] = hex(l.text);
       // The palette format wants terminal colours with every palette; its templates use them.
       json ansi = json::object();
       ansi["black"] = hex(l.card);
@@ -211,11 +215,12 @@ namespace kusanagi::config {
       terminal["foreground"] = hex(l.text);
       terminal["background"] = hex(l.bg);
       terminal["cursor"] = hex(l.accent);
-      terminal["cursorText"] = hex(l.bg);
-      terminal["selectionFg"] = hex(l.text);
-      terminal["selectionBg"] = hex(l.card);
+      terminal["cursor_text"] = hex(l.bg);
+      terminal["selection_fg"] = hex(l.text);
+      terminal["selection_bg"] = hex(l.card);
       mode["terminal"] = terminal;
       json root = json::object();
+      root["version"] = 2;
       root["dark"] = mode;
       root["light"] = mode;
       const std::string text = root.dump(2);
@@ -511,6 +516,10 @@ namespace kusanagi::config {
 
     void translateBars(const json& s, const Look& look, toml::table& t) {
       json bars = s.contains("bars") && s["bars"].is_array() && !s["bars"].empty() ? s["bars"] : json::array({legacyBar(s)});
+      // Safe mode (the shell kept crashing): the plain bar from the classic options, nothing scripted.
+      if (const char* safe = std::getenv("KUSANAGI_SAFE_MODE"); safe != nullptr && *safe != '\0' && *safe != '0') {
+        bars = json::array({legacyBar(s)});
+      }
       const json barDefaults = {{"position", "top"}, {"size", 28}, {"length", 0}, {"margin", json::array({0, 0, 0})},
                                 {"padding", 0}, {"spacing", 0}, {"bg", "transparent"}, {"border", ""}, {"borderWidth", 0},
                                 {"radius", 0}, {"exclusive", true}, {"layer", "top"}, {"autohide", false}, {"fg", "text"}};
@@ -541,6 +550,27 @@ namespace kusanagi::config {
         if (!rawBar.is_object()) continue;
         json b = barDefaults;
         for (auto it = rawBar.begin(); it != rawBar.end(); ++it) b[it.key()] = it.value();
+        // A bar drawn entirely by a Luau script (modules/<script>.luau): the bar keeps its surface (position,
+        // size, screen, margins, exclusive zone, layer, autohide, an optional bg) and the script lays out
+        // everything along it. The bar's "options" reach the script with the bar's own keys.
+        if (rawBar.contains("script") && rawBar["script"].is_string()) {
+          json entry = rawBar.value("options", json::object());
+          if (!entry.is_object()) entry = json::object();
+          for (const char* k : {"position", "size", "screen"})
+            if (rawBar.contains(k)) entry[k] = rawBar[k];
+          entry["type"] = "script";
+          entry["name"] = rawBar["script"];
+          entry["fill"] = true;
+          b["start"] = json::array({entry});
+          b["center"] = json::array();
+          b["end"] = json::array();
+          b["module"] = json::object();
+          b["group"] = json::object();
+          if (!rawBar.contains("padding")) b["padding"] = 0;
+          if (!rawBar.contains("spacing")) b["spacing"] = 0;
+          if (!rawBar.contains("bg")) b["bg"] = "transparent";
+          if (!rawBar.contains("length")) b["length"] = 0;
+        }
         const std::string name = "k" + std::to_string(bi++);
         auto& bt = tbl(barTbl, name);
         const json margin = b["margin"].is_array() ? b["margin"] : json::array({b["margin"], b["margin"], b["margin"]});
@@ -548,7 +578,10 @@ namespace kusanagi::config {
         const bool sized = !(b["length"].is_number() && b["length"].get<double>() == 0.0); // "auto", a fraction or px
         bt.insert_or_assign("enabled", true);
         bt.insert_or_assign("position", jstr(b, "position", "top"));
-        bt.insert_or_assign("thickness", static_cast<std::int64_t>(jnum(b, "size", 28)));
+        // Settings → Appearance → Size: the bar grows with it (thickness and everything drawn in it).
+        const double uiScale = std::clamp(get<double>(s, "accessibility", "uiScale", 1.0), 0.75, 2.0);
+        bt.insert_or_assign("thickness", static_cast<std::int64_t>(std::lround(jnum(b, "size", 28) * uiScale)));
+        if (uiScale != 1.0) bt.insert_or_assign("scale", uiScale);
         bt.insert_or_assign("margin_edge", static_cast<std::int64_t>(m(0)));
         bt.insert_or_assign("margin_opposite_edge", static_cast<std::int64_t>(margin.size() >= 3 ? m(1) : 0));
         bt.insert_or_assign("margin_ends", static_cast<std::int64_t>(margin.size() >= 3 ? m(2) : m(1)));
@@ -661,6 +694,26 @@ namespace kusanagi::config {
                 spec["_barFontSize"] = b["fontSize"].is_number() && b["fontSize"].get<double>() > 0 ? b["fontSize"].get<double>() : barFontSize;
                 wt.insert_or_assign("type", "kusanagi_workspaces");
                 wt.insert_or_assign("spec", spec.dump());
+              } else if (type == "script") {
+                // A user's Luau module (~/.config/kusanagi/modules/<name>.luau, see PluginRegistry). Its own
+                // keys reach the script as JSON in the "options" setting; the look and actions stay the bar's.
+                const std::string module = jstr(spec, "name", jstr(spec, "file"));
+                std::string stem = std::filesystem::path(module).stem().string();
+                wt.insert_or_assign("type", "user/" + stem + ":main");
+                json options = json::object();
+                for (auto it = spec.begin(); it != spec.end(); ++it)
+                  if (!it.key().starts_with("_")) options[it.key()] = it.value();
+                wt.insert_or_assign("options", options.dump());
+                if (spec.value("fill", false) == true) {
+                  wt.insert_or_assign("fill", true);
+                } else {
+                  // The same breathing room as the built-in modules (10 px a side), unless the entry says otherwise.
+                  const json pad = spec.value("padding", json(10));
+                  const double padH = pad.is_number() ? pad.get<double>() : pad.is_array() && !pad.empty() && pad[0].is_number() ? pad[0].get<double>() : 10.0;
+                  wt.insert_or_assign("capsule", true);
+                  wt.insert_or_assign("capsule_fill", tokenHex(spec.value("bg", json("transparent")), look, "#00000000"));
+                  wt.insert_or_assign("capsule_padding", padH);
+                }
               } else if (type == "tray") {
                 // The tray widget, laid out and styled from the spec (TrayWidget::Options::kusanagiSpec).
                 wt.insert_or_assign("type", "tray");
@@ -781,10 +834,58 @@ namespace kusanagi::config {
     return name == "settings.json" || name == "colors.json" || name == "wallpaper";
   }
 
+  namespace {
+    std::string& settingsProblemRef() {
+      static std::string s;
+      return s;
+    }
+
+    // settings.json, or, when it doesn't parse (a typo in a hand edit), the last copy that did. Every good read
+    // refreshes that copy.
+    std::optional<json> readSettingsFile(const std::filesystem::path& path) {
+      std::ifstream in(path);
+      if (!in) {
+        settingsProblemRef().clear();
+        return std::nullopt;
+      }
+      std::stringstream buf;
+      buf << in.rdbuf();
+      const std::string text = buf.str();
+      const auto lastGood = std::filesystem::path(path.string() + ".last-good");
+      try {
+        auto j = json::parse(text);
+        if (!j.is_object()) throw std::runtime_error("it isn't a JSON object");
+        settingsProblemRef().clear();
+        std::ifstream old(lastGood);
+        std::stringstream oldBuf;
+        oldBuf << old.rdbuf();
+        if (oldBuf.str() != text) {
+          std::ofstream(lastGood, std::ios::trunc) << text;
+        }
+        return j;
+      } catch (const std::exception& e) {
+        // "[json.exception.parse_error.101] parse error at line 36, column 14: syntax error while parsing value -
+        // unexpected ','..." reads better as "Line 36, column 14: unexpected ','...".
+        std::string why = e.what();
+        if (const auto at = why.find("at line "); at != std::string::npos) why = "L" + why.substr(at + 4);
+        if (const auto se = why.find("syntax error while parsing "); se != std::string::npos) {
+          if (const auto dash = why.find(" - ", se); dash != std::string::npos) why.erase(se, dash + 3 - se);
+        }
+        settingsProblemRef() = why;
+        kLog.warn("{} doesn't parse ({}); using {}", path.string(), e.what(), lastGood.filename().string());
+        return readJson(lastGood);
+      }
+    }
+  } // namespace
+
+  std::string settingsProblem() { return settingsProblemRef(); }
+
   KusanagiImport importKusanagiSettings(const std::filesystem::path& configDir) {
+    // Pick up module files added or removed since the last load (modules/*.luau).
+    scripting::PluginRegistry::instance().invalidate();
     KusanagiImport out;
     const auto settingsPath = configDir / "settings.json";
-    auto settingsOpt = readJson(settingsPath);
+    auto settingsOpt = readSettingsFile(settingsPath);
     if (!settingsOpt) {
       return out;
     }
@@ -806,11 +907,27 @@ namespace kusanagi::config {
       auto& theme = tbl(t, "theme");
       theme.insert_or_assign("source", "custom");
       theme.insert_or_assign("custom_palette", "kusanagi");
-      // Kusanagi themes other apps through its own wallpaper hook, so the built-in templates stay off.
+      // Terminals, window borders and Tachikoma follow the palette through Kusanagi's own exporters. Other apps
+      // (GTK, Qt, editors, browsers, ...) are the built-in templates the user ticked in Settings → Appearance
+      // ("apps": ["gtk3", "vscode", ...]); none are on until picked.
       auto& templates = tbl(theme, "templates");
-      templates.insert_or_assign("enable_builtin_templates", false);
+      toml::array ids;
+      if (const json apps = s.value("apps", json()); apps.is_array()) {
+        for (const auto& a : apps) {
+          if (a.is_string() && !a.get<std::string>().empty()) ids.push_back(a.get<std::string>());
+        }
+      }
+      templates.insert_or_assign("enable_builtin_templates", !ids.empty());
+      templates.insert_or_assign("builtin_ids", std::move(ids));
       templates.insert_or_assign("enable_community_templates", false);
       theme.insert_or_assign("mode", get<std::string>(s, "look", "palette", "") == "catppuccin-latte" ? "light" : "dark");
+    }
+    {
+      // Size & readability (Settings → Appearance).
+      auto& a = tbl(t, "accessibility");
+      a.insert_or_assign("ui_scale", std::clamp(get<double>(s, "accessibility", "uiScale", 1.0), 0.75, 2.0));
+      a.insert_or_assign("font_scale", std::clamp(get<double>(s, "accessibility", "fontScale", 1.0), 0.75, 2.0));
+      a.insert_or_assign("high_contrast", get<bool>(s, "accessibility", "highContrast", false));
     }
     {
       auto& shell = tbl(t, "shell");
@@ -840,6 +957,7 @@ namespace kusanagi::config {
           get<bool>(s, "look", "borderAccent", false) ? hex(look.accent, 0.55) : hex(look.text, 0.08)
       );
       panel.insert_or_assign("shadow", get<bool>(s, "look", "shadows", true));
+      panel.insert_or_assign("preload", get<bool>(s, "look", "preload", true));
 
       auto& launcher = tbl(shell, "launcher");
       launcher.insert_or_assign("sort_by_usage", get<bool>(s, "launcher", "sortByUsage", true));
@@ -983,7 +1101,7 @@ namespace kusanagi::config {
   }
 
   bool loadKusanagiLook(const std::filesystem::path& configDir) {
-    auto settingsOpt = readJson(configDir / "settings.json");
+    auto settingsOpt = readSettingsFile(configDir / "settings.json");
     if (!settingsOpt) {
       return false;
     }
@@ -993,7 +1111,7 @@ namespace kusanagi::config {
     auto c = [](const Rgb& v) {
       return rgba(static_cast<float>(v.r), static_cast<float>(v.g), static_cast<float>(v.b), 1.0F);
     };
-    setPalette(Palette{
+    const kusanagi::theme::FixedPalette fixed{
         .primary = c(l.accent),
         .onPrimary = c(l.bg),
         .secondary = c(l.accent2),
@@ -1004,13 +1122,17 @@ namespace kusanagi::config {
         .onError = c(l.bg),
         .surface = c(l.bg),
         .onSurface = c(l.text),
-        .surfaceVariant = c(l.card),
+        .surfaceContainer = c(l.card),
         .onSurfaceVariant = c(l.dim),
-        .outline = c(l.faint),
+        .outlineVariant = c(l.faint),
         .shadow = rgba(0.0F, 0.0F, 0.0F, 1.0F),
         .hover = c(mix(l.card, l.text, 0.06)),
         .onHover = c(l.text),
-    });
+    };
+    // The rest of the roles (container tints, surface steps) are derived the same way as any fixed palette.
+    const bool dark = 0.2126 * l.bg.r + 0.7152 * l.bg.g + 0.0722 * l.bg.b < 0.5;
+    setPalette(kusanagi::theme::mapGeneratedPaletteMode(kusanagi::theme::expandFixedPaletteMode(fixed, dark)));
+    kusanagi::theme::exportPaletteToApps();
     return true;
   }
 

@@ -53,7 +53,7 @@ namespace kusanagi {
     void create() override;
     void onOpen(std::string_view context) override;
     void onClose() override;
-    [[nodiscard]] bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit) override;
+    [[nodiscard]] bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool /*repeat*/) override;
     [[nodiscard]] InputArea* initialFocusArea() const override;
 
     [[nodiscard]] float preferredWidth() const override { return 0.0F; }

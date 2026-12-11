@@ -9,6 +9,7 @@
 #include "render/scene/input_area.h"
 #include "render/scene/node.h"
 #include "shell/kusanagi/kusanagi_style.h"
+#include "shell/wayland/layer_shell.h"
 #include "ui/builders.h"
 #include "ui/palette.h"
 #include "ui/style.h"
@@ -47,7 +48,7 @@ namespace {
     float ascent = 0.0F;
   };
   QtLines qtLines(Renderer& renderer, float fontSize) {
-    const auto fm = renderer.measureFont(fontSize, FontWeight::Bold, kusanagi::font());
+    const auto fm = renderer.measureFont(fontSize, TextFont{.weight = FontWeight::Bold, .family = std::string(kusanagi::font())});
     return {std::floor(-fm.top) + std::ceil(fm.bottom), std::floor(-fm.top)};
   }
 
@@ -475,7 +476,7 @@ void TooltipManager::showPopup() {
 
   const bool initialized = m_pendingXdgParent != nullptr
       ? m_surface->initializeAsChild(m_pendingXdgParent, m_pendingOutput, config)
-      : m_surface->initialize(m_pendingLayerParent, m_pendingOutput, config);
+      : m_surface->initialize(LayerShell::popupAttach(m_pendingLayerParent), m_pendingOutput, config);
   if (!initialized) {
     kLog.warn("failed to create tooltip popup");
     m_surface.reset();
@@ -690,7 +691,7 @@ void TooltipManager::scheduleProviderRefresh() {
   }
 
   InputArea* area = m_pendingArea;
-  m_refreshTimer.start(interval, [this, area]() { refreshFromArea(area); });
+  m_refreshTimer.start(interval, [this, area] { refreshFromArea(area); });
 }
 
 float TooltipManager::pendingOutputScale() const {
@@ -732,8 +733,7 @@ TooltipManager::Size TooltipManager::measureContent(Renderer& renderer, const To
     float rowH = 0.0F;
     for (const auto& row : *rows) {
       auto km = renderer.measureText(row.key, fontSize);
-      const auto vm =
-          renderer.measureText(row.value, fontSize, FontWeight::Normal, 0.0F, 0, TextAlign::Start, kValueFontFamily);
+      const auto vm = renderer.measureText(row.value, fontSize, TextFont{.weight = FontWeight::Normal, .family = std::string(kValueFontFamily)});
       maxKeyW = std::max(maxKeyW, km.width);
       maxValW = std::max(maxValW, vm.width);
       rowH = std::max({rowH, km.bottom - km.top, vm.bottom - vm.top});
@@ -796,8 +796,7 @@ void TooltipManager::buildScene(const TooltipContent& content, float w, float h,
     float maxValW = 0.0F;
     for (const auto& row : *rows) {
       auto km = renderer.measureText(row.key, fontSize);
-      const auto vm =
-          renderer.measureText(row.value, fontSize, FontWeight::Normal, 0.0F, 0, TextAlign::Start, kValueFontFamily);
+      const auto vm = renderer.measureText(row.value, fontSize, TextFont{.weight = FontWeight::Normal, .family = std::string(kValueFontFamily)});
       maxKeyW = std::max(maxKeyW, km.width);
       maxValW = std::max(maxValW, vm.width);
     }
@@ -831,8 +830,7 @@ void TooltipManager::buildScene(const TooltipContent& content, float w, float h,
           .textAlign = TextAlign::End,
           .ellipsize = row.valueEllipsize,
       });
-      const auto vm =
-          renderer.measureText(row.value, fontSize, FontWeight::Normal, 0.0F, 0, TextAlign::Start, kValueFontFamily);
+      const auto vm = renderer.measureText(row.value, fontSize, TextFont{.weight = FontWeight::Normal, .family = std::string(kValueFontFamily)});
       if (vm.width > columns.value + 0.5F) {
         valLabel->setMaxWidth(columns.value);
       }

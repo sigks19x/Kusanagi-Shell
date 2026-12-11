@@ -3,7 +3,7 @@
 #include "compositors/compositor_platform.h"
 #include "core/deferred_call.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "core/ui_phase.h"
 #include "ipc/ipc_service.h"
 #include "render/core/async_texture_cache.h"
@@ -301,9 +301,9 @@ void KusanagiScreenshotCard::buildScene(float width, float height) {
       if (m_surface != nullptr) m_surface->requestRedraw();
     });
     if (m_textures != nullptr) {
-      (void)img->setSourceFileAsync(renderer, *m_textures, m_file, 640);
+      (void)img->setSourceFile(renderer, m_file, {.targetSize = 640});
     } else {
-      (void)img->setSourceFile(renderer, m_file, 640);
+      (void)img->setSourceFile(renderer, m_file, {.targetSize = 640});
     }
   }
   area->addChild(std::move(shot));
@@ -364,7 +364,7 @@ void KusanagiScreenshotCard::buildScene(float width, float height) {
     // Matches the classic look: an icon is as wide as its ink reaches (at least its advance), with the
     // advance centred in that width.
     const TextMetrics im =
-        renderer.measureText(c.icon->text(), 13.0F, FontWeight::Normal, 0.0F, 0, TextAlign::Start, kIconFont);
+        renderer.measureText(c.icon->text(), 13.0F, TextFont{.weight = FontWeight::Normal, .family = std::string(kIconFont)}, 0.0F, 0, TextAlign::Start);
     const float iconW = std::max(im.width, im.inkRight);
     const float innerW = iconW + 6.0F + c.label->width();
     const float innerH = std::max(c.icon->height(), c.label->height());

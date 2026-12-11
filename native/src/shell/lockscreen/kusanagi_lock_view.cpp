@@ -215,7 +215,7 @@ namespace kusanagi {
   }
 
   float LockView::lineHeight(Renderer& renderer, float size, FontWeight weight) const {
-    const TextMetrics m = renderer.measureFont(size, weight, m_font);
+    const TextMetrics m = renderer.measureFont(size, TextFont{.weight = weight, .family = std::string(m_font)});
     return std::round(m.bottom - m.top);
   }
 
@@ -566,7 +566,7 @@ namespace kusanagi {
       m_avatarLoaded = true;
       std::error_code ec;
       if (std::filesystem::is_regular_file(m_avatarPath, ec)) {
-        const bool ok = m_avatar->setSourceFile(renderer, m_avatarPath, static_cast<int>(kAvatarSize * 2.0F), true, true);
+        const bool ok = m_avatar->setSourceFile(renderer, m_avatarPath, {.targetSize = static_cast<int>(kAvatarSize * 2.0F), .mipmap = true, .centerSquareCrop = true});
         m_avatar->setVisible(ok);
       } else if (m_avatar->hasImage()) {
         m_avatar->clear(renderer); // the newly picked user has no picture

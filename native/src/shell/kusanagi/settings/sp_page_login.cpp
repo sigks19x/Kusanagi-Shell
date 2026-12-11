@@ -12,6 +12,7 @@
 #include <memory>
 #include <regex>
 #include <sstream>
+#include <unistd.h>
 
 namespace kusanagi::sp {
 
@@ -51,6 +52,24 @@ namespace kusanagi::sp {
       return !l.empty() && l.find("kusanagi-greeter-native") == std::string::npos;
     }
 
+    // freedesktop: an entry with Hidden=true or NoDisplay=true isn't offered, nor one whose TryExec
+    // program doesn't exist (a session left behind by an uninstalled compositor).
+    [[nodiscard]] inline bool sessionEntryOffered(const std::string& hidden, const std::string& noDisplay,
+                                                  const std::string& tryExec) {
+      if (hidden == "true" || noDisplay == "true") return false;
+      if (tryExec.empty()) return true;
+      if (tryExec.front() == '/') return ::access(tryExec.c_str(), X_OK) == 0;
+      std::string path = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+      path += ":/usr/local/bin:/usr/bin:/bin";
+      for (std::size_t start = 0; start <= path.size();) {
+        const std::size_t end = std::min(path.find(':', start), path.size());
+        const std::string dir = path.substr(start, end - start);
+        if (!dir.empty() && ::access((dir + "/" + tryExec).c_str(), X_OK) == 0) return true;
+        start = end + 1;
+      }
+      return false;
+    }
+
     // Installed Wayland sessions, sorted by file name: value is the file stem, label is its Name=.
     std::vector<Option> sessions() {
       std::vector<std::filesystem::path> files;
@@ -63,12 +82,16 @@ namespace kusanagi::sp {
       for (const auto& f : files) {
         std::ifstream in(f);
         std::string name;
+        std::string hidden;
+        std::string noDisplay;
+        std::string tryExec;
         for (std::string line; std::getline(in, line);) {
-          if (line.starts_with("Name=")) {
-            name = line.substr(5);
-            break;
-          }
+          if (name.empty() && line.starts_with("Name=")) name = line.substr(5);
+          if (hidden.empty() && line.starts_with("Hidden=")) hidden = line.substr(7);
+          if (noDisplay.empty() && line.starts_with("NoDisplay=")) noDisplay = line.substr(10);
+          if (tryExec.empty() && line.starts_with("TryExec=")) tryExec = line.substr(8);
         }
+        if (!sessionEntryOffered(hidden, noDisplay, tryExec)) continue;
         const std::string id = f.stem().string();
         out.push_back(Option{.label = name.empty() ? id : name, .value = id});
       }

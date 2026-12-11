@@ -3,4 +3,4 @@
 #include "shell/bar/widget_definition.h"
 #include "shell/bar/widgets/bluetooth_widget.h"
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<BluetoothWidget::Options>& bluetoothWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<BluetoothWidget::Options>& bluetoothWidgetDefinition();

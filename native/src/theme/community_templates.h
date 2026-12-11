@@ -18,9 +18,9 @@ namespace kusanagi::theme {
     [[nodiscard]] static std::vector<AvailableTemplate> availableTemplates();
   };
 
-  [[nodiscard]] std::filesystem::path communityTemplatesCacheDir();
-  [[nodiscard]] std::filesystem::path communityTemplateDir(std::string_view id);
-  [[nodiscard]] std::filesystem::path communityTemplateConfigPath(std::string_view id);
-  [[nodiscard]] bool isSafeCommunityTemplateId(std::string_view id);
+  std::filesystem::path communityTemplatesCacheDir();
+  std::filesystem::path communityTemplateDir(std::string_view id);
+  std::filesystem::path communityTemplateConfigPath(std::string_view id);
+  bool isSafeCommunityTemplateId(std::string_view id);
 
 } // namespace kusanagi::theme

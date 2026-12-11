@@ -1,7 +1,7 @@
 #include "shell/kusanagi/panel/cp_home.h"
 
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "dbus/bluetooth/bluetooth_service.h"
 #include "dbus/mpris/mpris_art.h"
@@ -504,7 +504,7 @@ namespace kusanagi {
       );
       if (url.empty() || path.empty()) {
         if (url.empty()) m_art->clear(renderer);
-      } else if (m_art->setSourceFile(renderer, path, 144, true, true)) {
+      } else if (m_art->setSourceFile(renderer, path, {.targetSize = 144, .mipmap = true, .centerSquareCrop = true})) {
         m_artUrl = url;
       }
       if (url.empty()) m_artUrl.clear();

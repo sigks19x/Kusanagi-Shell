@@ -1,3 +1,4 @@
+#include "render/core/image_decoder.h"
 #include "core/process/portable_environment.h"
 #include "shell/greeter/kusanagi_greeter.h"
 
@@ -9,7 +10,7 @@
 #include "core/timer_manager.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/animation/animation_manager.h"
-#include "render/core/blur_cache.h"
+#include "shell/render/blur_cache.h"
 #include "render/backend/render_backend.h"
 #include "render/core/renderer.h"
 #include "render/core/texture_manager.h"
@@ -18,7 +19,7 @@
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
-#include "render/scene/wallpaper_node.h"
+#include "shell/render/wallpaper_node.h"
 #include "shell/greeter/greetd_client.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "shell/lockscreen/kusanagi_lock_view.h"
@@ -28,6 +29,7 @@
 #include "ui/palette.h"
 #include "util/file_utils.h"
 #include "wayland/toplevel_surface.h"
+#include <unistd.h>
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
 
@@ -215,6 +217,24 @@ namespace kusanagi::greeter {
       return users;
     }
 
+    // freedesktop: an entry with Hidden=true or NoDisplay=true isn't offered, nor one whose TryExec
+    // program doesn't exist (a session left behind by an uninstalled compositor).
+    [[nodiscard]] inline bool sessionEntryOffered(const std::string& hidden, const std::string& noDisplay,
+                                                  const std::string& tryExec) {
+      if (hidden == "true" || noDisplay == "true") return false;
+      if (tryExec.empty()) return true;
+      if (tryExec.front() == '/') return ::access(tryExec.c_str(), X_OK) == 0;
+      std::string path = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+      path += ":/usr/local/bin:/usr/bin:/bin";
+      for (std::size_t start = 0; start <= path.size();) {
+        const std::size_t end = std::min(path.find(':', start), path.size());
+        const std::string dir = path.substr(start, end - start);
+        if (!dir.empty() && ::access((dir + "/" + tryExec).c_str(), X_OK) == 0) return true;
+        start = end + 1;
+      }
+      return false;
+    }
+
     // Sessions from /usr/share/wayland-sessions/*.desktop: id (the file name), Name=, Exec=, DesktopNames=.
     std::vector<Session> readSessions() {
       std::vector<std::filesystem::path> files;
@@ -230,6 +250,9 @@ namespace kusanagi::greeter {
         std::string name;
         std::string exec;
         std::string desktopNames;
+        std::string hidden;
+        std::string noDisplay;
+        std::string tryExec;
         std::istringstream lines(readFile(file.string()));
         for (std::string line; std::getline(lines, line);) {
           auto take = [&](const char* key, std::string& out) {
@@ -241,6 +264,12 @@ namespace kusanagi::greeter {
           take("Name=", name);
           take("Exec=", exec);
           take("DesktopNames=", desktopNames);
+          take("Hidden=", hidden);
+          take("NoDisplay=", noDisplay);
+          take("TryExec=", tryExec);
+        }
+        if (!sessionEntryOffered(hidden, noDisplay, tryExec)) {
+          continue;
         }
         Session s;
         s.id = file.stem().string();
@@ -718,7 +747,9 @@ namespace kusanagi::greeter {
     m_renderContext.makeCurrent(m_surface->renderTarget());
     if (m_wallTexture.id == 0) {
       // Never more pixels than the screen has; a 4K wallpaper decoded whole is ~35 MB for nothing.
-      m_wallTexture = textures.loadFromFile(m_wallPath, static_cast<int>(std::max(bw, bh)), true);
+      if (auto image = loadImageFile(m_wallPath, static_cast<int>(std::max(bw, bh))); image.has_value()) {
+        m_wallTexture = textures.loadFromRgba(image->rgba.data(), image->width, image->height, true);
+      }
       if (m_wallTexture.id == 0) {
         kLog.warn("can't load the wallpaper {}", m_wallPath);
         m_wallpaper->setVisible(false);

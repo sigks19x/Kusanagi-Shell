@@ -3,4 +3,4 @@
 #include "shell/bar/widget_definition.h"
 #include "shell/bar/widgets/media_widget.h"
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<MediaWidget::Options>& mediaWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<MediaWidget::Options>& mediaWidgetDefinition();

@@ -35,19 +35,27 @@ namespace kusanagi {
     constexpr Logger kLog("kusanagi-settings");
     constexpr auto kPointer = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
 
-    constexpr float kWidth = 1080.0F;
-    constexpr float kHeight = 720.0F;
-    constexpr float kMinWidth = 820.0F;
-    constexpr float kMinHeight = 520.0F;
-    constexpr float kSidebarW = 250.0F;
-    constexpr float kNavTop = 84.0F + 34.0F + 12.0F; // Below the search field.
-    constexpr float kItemH = 38.0F;
-    constexpr float kGroupH = 26.0F;
+    constexpr float kWidth = 1180.0F;
+    constexpr float kHeight = 760.0F;
+    constexpr float kMinWidth = 860.0F;
+    constexpr float kMinHeight = 540.0F;
+    constexpr float kHeaderH = 58.0F;
+    constexpr float kSidebarW = 224.0F;
+    constexpr float kItemH = 34.0F;
+    constexpr float kGroupH = 30.0F;
+    constexpr float kPageMaxW = 860.0F;
+    constexpr float kPageX = 36.0F;
+    constexpr float kSearchW = 250.0F;
     // Keep the old app id so existing window rules that float it (appid:^(org.quickshell)$) still apply.
     constexpr const char* kAppId = "org.quickshell";
 
     std::string lower(std::string s) {
       for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return s;
+    }
+
+    std::string upper(std::string s) {
+      for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
       return s;
     }
 
@@ -58,35 +66,18 @@ namespace kusanagi {
       return s.substr(a, b - a);
     }
 
-    void verticalGradient(Box& box, const Color& top, const Color& bottom, float radius) {
-      RoundedRectStyle st;
-      st.fillMode = FillMode::LinearGradient;
-      st.gradientDirection = GradientDirection::Vertical;
-      st.gradientStops = {GradientStop{0.0F, top}, GradientStop{1.0F, bottom}, GradientStop{1.0F, bottom},
-                          GradientStop{1.0F, bottom}};
-      st.fill = top;
-      st.radius = Radii(radius, radius, radius, radius);
-      box.setStyle(st);
-    }
-
-    Color withAlpha(const ColorSpec& c, float a) {
-      Color out = sp::resolved(c);
-      out.a *= a;
-      return out;
-    }
   } // namespace
 
   struct SettingsApp::NavItem : public Node {
     NavItem(SettingsApp& owner, const sp::PageInfo& page) : app(owner), info(page) {
-      group = static_cast<Label*>(addChild(sp::makeText("", 10.0F, true, sp::textA(0.4F))));
-      if (info.group[0] != '\0') sp::setSpacedText(*group, info.group, 1.5F);
+      group = static_cast<Label*>(addChild(sp::makeText("", 10.0F, true, sp::textA(0.42F))));
+      if (info.group[0] != '\0') sp::setSpacedText(*group, info.group, 1.6F);
       area = static_cast<InputArea*>(addChild(ui::inputArea({.cursorShape = kPointer})));
-      tile = static_cast<Box*>(area->addChild(ui::box({})));
-      tile->setSize(24.0F, 24.0F);
-      tile->setRadius(7.0F);
-      icon = static_cast<Label*>(area->addChild(sp::makeIcon(info.icon, 14.0F)));
+      hover = static_cast<Box*>(area->addChild(ui::box({})));
+      icon = static_cast<Label*>(area->addChild(sp::makeIcon(info.icon, 15.0F)));
       name = static_cast<Label*>(area->addChild(sp::makeText(info.name, 12.0F)));
       name->setMaxLines(1);
+      name->setEllipsize(TextEllipsize::End);
       area->setOnEnter([this](const InputArea::PointerData&) { restyle(true); });
       area->setOnLeave([this]() { restyle(true); });
       area->setOnClick([this](const InputArea::PointerData&) {
@@ -97,20 +88,19 @@ namespace kusanagi {
     }
 
     void restyle(bool animate) {
-      const bool hov = area->hovered();
-      const ColorSpec t = active ? sp::accent() : sp::textA(hov ? 0.1F : 0.06F);
-      const ColorSpec i = active ? sp::bgPanel() : hov ? sp::textA(1.0F) : sp::dim();
+      const bool hov = area->hovered() && !active;
+      const ColorSpec bg = sp::textA(hov ? 0.06F : 0.0F);
       if (animate) {
-        sp::tweenColor(*tile, tileColor, t, 180, [this](const ColorSpec& c) { tile->setFill(c); });
-        sp::tweenColor(*icon, iconColor, i, 160, [this](const ColorSpec& c) { icon->setColor(c); });
+        sp::tweenColor(*hover, hoverColor, bg, 140, [this](const ColorSpec& c) { hover->setFill(c); });
       } else {
-        tile->setFill(t);
-        icon->setColor(i);
+        hover->setFill(bg);
       }
-      tileColor = t;
-      iconColor = i;
+      hoverColor = bg;
+      // The active row sits on the solid accent highlight, so it takes the accent's own text colour.
+      const ColorSpec fg = active ? colorSpecFromRole(ColorRole::OnPrimary) : hov ? sp::textA(1.0F) : sp::textA(0.72F);
+      icon->setColor(active ? fg : hov ? sp::textA(1.0F) : sp::dim());
+      name->setColor(fg);
       name->setFontWeight(active ? FontWeight::Bold : FontWeight::Normal);
-      name->setColor(active || hov ? sp::textA(1.0F) : sp::textA(0.75F));
     }
 
     [[nodiscard]] float itemH() const { return kItemH + (hasGroup ? kGroupH : 0.0F); }
@@ -120,18 +110,17 @@ namespace kusanagi {
       group->setVisible(hasGroup);
       if (hasGroup) {
         group->measure(renderer);
-        group->setPosition(12.0F, first ? 4.0F : 8.0F);
+        group->setPosition(12.0F, (first ? 6.0F : 14.0F));
       }
       area->setPosition(0.0F, top);
       area->setSize(w, kItemH);
-      name->measure(renderer);
-      const float rowH = std::max(24.0F, name->height());
-      tile->setPosition(14.0F, 7.0F + std::round((rowH - 24.0F) / 2.0F));
+      hover->setSize(w, kItemH);
+      hover->setRadius(sp::cardRadius());
       icon->measure(renderer);
-      icon->setPosition(14.0F + std::round((24.0F - icon->width()) / 2.0F),
-                        tile->y() + std::round((24.0F - icon->height()) / 2.0F));
-      // Matches the classic look: the name sits at the top of the row instead of being centred.
-      name->setPosition(14.0F + 24.0F + 12.0F, 7.0F);
+      icon->setPosition(12.0F, std::round((kItemH - icon->height()) / 2.0F));
+      name->setMaxWidth(std::max(1.0F, w - 44.0F));
+      name->measure(renderer);
+      name->setPosition(40.0F, std::round((kItemH - name->height()) / 2.0F));
       setSize(w, itemH());
     }
 
@@ -139,11 +128,10 @@ namespace kusanagi {
     const sp::PageInfo& info;
     Label* group = nullptr;
     InputArea* area = nullptr;
-    Box* tile = nullptr;
+    Box* hover = nullptr;
     Label* icon = nullptr;
     Label* name = nullptr;
-    ColorSpec tileColor;
-    ColorSpec iconColor;
+    ColorSpec hoverColor;
     bool active = false;
     bool hasGroup = false;
     bool shown = true;
@@ -262,10 +250,13 @@ namespace kusanagi {
     m_root.reset();
     m_surface.reset();
     m_nav.clear();
-    m_bg = m_sidebar = m_divider = m_highlight = m_headTile = m_indicator = nullptr;
+    m_bg = m_sidebar = m_divider = m_highlight = m_indicator = m_headerLine = m_brandSep = nullptr;
+    m_header = nullptr;
     m_logo = nullptr;
-    m_brand = m_brandSub = m_headIcon = m_headName = m_headDesc = nullptr;
+    m_brand = m_brandSub = m_headName = m_headDesc = nullptr;
     m_search = nullptr;
+    m_lookChip = nullptr;
+    m_windowButtons.clear();
     m_navView = m_scroller = nullptr;
     m_navContent = m_main = m_pageHolder = nullptr;
     m_pageBody = nullptr;
@@ -319,6 +310,18 @@ namespace kusanagi {
     requestLayout();
   }
 
+  void SettingsApp::stepPage(int delta) {
+    const auto shown = shownPages();
+    if (shown.empty()) return;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+      if (m_page == shown[i]->id) at = i;
+    }
+    const auto n = static_cast<long>(shown.size());
+    const auto next = static_cast<std::size_t>(((static_cast<long>(at) + delta) % n + n) % n);
+    selectPage(shown[next]->id);
+  }
+
   void SettingsApp::applySearch(const std::string& query) {
     m_query = query;
     m_navScroll = 0.0F;
@@ -343,8 +346,7 @@ namespace kusanagi {
       sp::buildPlaceholder(*body, info);
     }
     m_pageBody = static_cast<sp::Column*>(m_pageHolder->addChild(std::move(body)));
-    m_headIcon->setText(std::string(sp::utf8Of(info.icon)));
-    m_headName->setText(info.name);
+    sp::setSpacedText(*m_headName, upper(info.name), 2.0F);
     m_headDesc->setText(info.desc);
     for (NavItem* n : m_nav) {
       const bool active = m_page == n->info.id;
@@ -371,7 +373,7 @@ namespace kusanagi {
     m_animations.animate(
         0.0F, 1.0F, 340.0F, Easing::Linear, [this](float t) {
           m_pageInY = 14.0F * (1.0F - sp::outQuint(t));
-          if (m_pageHolder != nullptr) m_pageHolder->setPosition(36.0F, std::round(m_pageInY - m_scroll));
+          if (m_pageHolder != nullptr) m_pageHolder->setPosition(kPageX, std::round(m_pageInY - m_scroll));
         },
         {}, m_pageHolder
     );
@@ -468,15 +470,23 @@ namespace kusanagi {
     m_bg = static_cast<Box*>(m_root->addChild(ui::box({})));
 
     m_sidebar = static_cast<Box*>(m_root->addChild(ui::box({})));
-    m_logo = static_cast<Image*>(m_sidebar->addChild(ui::image({.fit = ImageFit::Contain})));
-    m_brand = static_cast<Label*>(m_sidebar->addChild(sp::makeText("", 15.0F, true)));
-    sp::setSpacedText(*m_brand, "KUSANAGI", 4.0F);
-    m_brandSub = static_cast<Label*>(m_sidebar->addChild(sp::makeText("", 10.0F, false, sp::dim())));
-    sp::setSpacedText(*m_brandSub, "settings", 1.0F);
-    m_search = static_cast<sp::Field*>(m_sidebar->addChild(std::make_unique<sp::Field>(
+
+    // Header: brand on the left, search, the active look and the window buttons on the right.
+    m_header = static_cast<InputArea*>(m_root->addChild(ui::inputArea({})));
+    m_header->setOnPress([this](const InputArea::PointerData& d) {
+      if (m_surface != nullptr && d.pressed && d.button == BTN_LEFT) m_surface->beginMove(d.serial);
+    });
+    m_headerLine = static_cast<Box*>(m_root->addChild(ui::box({})));
+    m_logo = static_cast<Image*>(m_header->addChild(ui::image({.fit = ImageFit::Contain})));
+    m_brand = static_cast<Label*>(m_header->addChild(sp::makeText("", 15.0F, true, sp::accent())));
+    sp::setSpacedText(*m_brand, "KUSANAGI", 3.0F);
+    m_brandSep = static_cast<Box*>(m_header->addChild(ui::box({})));
+    m_brandSub = static_cast<Label*>(m_header->addChild(sp::makeText("", 12.0F, false, sp::textA(0.85F))));
+    sp::setSpacedText(*m_brandSub, "SETTINGS", 2.0F);
+    m_search = static_cast<sp::Field*>(m_header->addChild(std::make_unique<sp::Field>(
         std::nullopt, sp::FieldOpts{
-                          .width = kSidebarW - 32.0F,
-                          .placeholder = "Search settings",
+                          .width = kSearchW,
+                          .placeholder = "Search settings…",
                           .icon = 0xf0349,
                           .onEdited = [this](const std::string& t) { applySearch(t); },
                           .onAccepted = [this](const std::string&) {
@@ -489,6 +499,28 @@ namespace kusanagi {
                       }
     )));
     if (!keepQuery.empty()) m_search->setText(keepQuery);
+    m_lookChip = static_cast<sp::Chip*>(m_header->addChild(std::make_unique<sp::Chip>("", 0xf03d8)));
+    m_lookChip->labelFrom([]() { return sp::currentLookName(); });
+    m_lookChip->onClick([this]() {
+      DeferredCall::callLater([this]() {
+        // Show the whole list again so the page being opened is in it.
+        if (m_search != nullptr && !m_query.empty()) {
+          m_search->setText("");
+          applySearch("");
+        }
+        selectPage("presets");
+      });
+    });
+    m_lookChip->sync();
+    const auto windowButton = [this](char32_t icon, std::function<void()> fn) {
+      m_windowButtons.push_back(static_cast<sp::IconButton*>(
+          m_header->addChild(std::make_unique<sp::IconButton>(icon, std::move(fn), 30.0F, 14.0F))
+      ));
+    };
+    windowButton(0xf05b0, [this]() { if (m_surface != nullptr) m_surface->minimize(); });
+    windowButton(0xf05af, [this]() { if (m_surface != nullptr) m_surface->toggleMaximized(); });
+    windowButton(0xf05ad, [this]() { DeferredCall::callLater([this]() { close(); }); });
+
     m_navView = static_cast<InputArea*>(m_sidebar->addChild(ui::inputArea({})));
     m_navView->setClipChildren(true);
     m_navView->setOnAxisHandler([this](const InputArea::PointerData& d) {
@@ -509,12 +541,11 @@ namespace kusanagi {
     m_divider = static_cast<Box*>(m_root->addChild(ui::box({})));
 
     m_main = m_root->addChild(ui::node({}));
-    m_headTile = static_cast<Box*>(m_main->addChild(ui::box({})));
-    m_headIcon = static_cast<Label*>(m_main->addChild(sp::makeIcon(0, 24.0F, sp::accent())));
-    m_headName = static_cast<Label*>(m_main->addChild(sp::makeText("", 24.0F, true)));
+    m_headName = static_cast<Label*>(m_main->addChild(sp::makeText("", 20.0F, true)));
     m_headName->setMaxLines(1);
     m_headDesc = static_cast<Label*>(m_main->addChild(sp::makeText("", 12.0F, false, sp::dim())));
     m_headDesc->setMaxLines(1);
+    m_headDesc->setEllipsize(TextEllipsize::End);
     m_scroller = static_cast<InputArea*>(m_main->addChild(ui::inputArea({})));
     m_scroller->setClipChildren(true);
     m_scroller->setOnAxisHandler([this](const InputArea::PointerData& d) {
@@ -540,30 +571,14 @@ namespace kusanagi {
 
   void SettingsApp::layoutSidebar(Renderer& renderer) {
     const float h = m_root->height();
-    m_sidebar->setPosition(0.0F, 0.0F);
-    m_sidebar->setSize(kSidebarW, h);
-    m_sidebar->setFill(sp::textA(0.03F));
+    const float top = kHeaderH + 1.0F;
+    m_sidebar->setPosition(0.0F, top);
+    m_sidebar->setSize(kSidebarW, std::max(0.0F, h - top));
+    m_sidebar->setFill(sp::textA(0.02F));
 
-    m_brand->measure(renderer);
-    m_brandSub->measure(renderer);
-    const float colH = m_brand->height() + 1.0F + m_brandSub->height();
-    const float rowH = std::max(38.0F, colH);
-    if (!m_logoLoaded) {
-      m_logoLoaded = true;
-      (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), 76, true);
-    }
-    m_logo->setSize(38.0F, 38.0F);
-    m_logo->setPosition(22.0F, 26.0F + std::round((rowH - 38.0F) / 2.0F));
-    const float cy = 26.0F + std::round((rowH - colH) / 2.0F);
-    m_brand->setPosition(22.0F + 38.0F + 12.0F, cy);
-    m_brandSub->setPosition(22.0F + 38.0F + 12.0F, cy + m_brand->height() + 1.0F);
-
-    m_search->place(renderer, kSidebarW - 32.0F);
-    m_search->setPosition(16.0F, 84.0F);
-
-    const float navW = kSidebarW - 20.0F;
-    m_navView->setPosition(10.0F, kNavTop);
-    m_navView->setSize(navW, std::max(0.0F, h - kNavTop - 14.0F));
+    const float navW = kSidebarW - 24.0F;
+    m_navView->setPosition(12.0F, 10.0F);
+    m_navView->setSize(navW, std::max(0.0F, m_sidebar->height() - 20.0F));
     const auto shown = shownPages();
     const bool searching = !trim(m_query).empty();
     float y = 0.0F;
@@ -583,11 +598,54 @@ namespace kusanagi {
     m_navScroll = std::clamp(m_navScroll, 0.0F, std::max(0.0F, m_navContentH - m_navView->height()));
     m_navContent->setPosition(0.0F, -std::round(m_navScroll));
     m_navContent->setSize(navW, y);
-    m_highlight->setRadius(12.0F);
-    m_highlight->setFill(sp::accent(0.13F));
-    m_highlight->setBorder(sp::accent(0.22F), 1.0F);
+    m_highlight->setRadius(sp::cardRadius());
+    m_highlight->setFill(sp::accent());
+    m_highlight->setBorder(sp::accent(0.0F), 0.0F);
     if (!m_highlightPlaced) moveHighlight(false);
     m_highlight->setSize(navW, m_highlightH);
+  }
+
+  void SettingsApp::layoutHeader(Renderer& renderer) {
+    const float w = m_root->width();
+    m_header->setPosition(0.0F, 0.0F);
+    m_header->setSize(w, kHeaderH);
+    m_headerLine->setPosition(0.0F, kHeaderH);
+    m_headerLine->setSize(w, 1.0F);
+    m_headerLine->setFill(sp::outline());
+
+    if (!m_logoLoaded) {
+      m_logoLoaded = true;
+      (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), {.targetSize = 60, .mipmap = true});
+    }
+    const float mid = kHeaderH / 2.0F;
+    m_logo->setSize(28.0F, 28.0F);
+    m_logo->setPosition(20.0F, std::round(mid - 14.0F));
+    m_brand->measure(renderer);
+    m_brand->setPosition(20.0F + 28.0F + 12.0F, std::round(mid - m_brand->height() / 2.0F));
+    const float sepX = m_brand->x() + m_brand->width() + 14.0F;
+    m_brandSep->setPosition(sepX, std::round(mid - 10.0F));
+    m_brandSep->setSize(1.0F, 20.0F);
+    m_brandSep->setFill(sp::textA(0.18F));
+    m_brandSub->measure(renderer);
+    m_brandSub->setPosition(sepX + 15.0F, std::round(mid - m_brandSub->height() / 2.0F));
+
+    // Right to left: window buttons, the look chip, search.
+    float x = w - 14.0F;
+    for (auto it = m_windowButtons.rbegin(); it != m_windowButtons.rend(); ++it) {
+      const float bh = (*it)->place(renderer, 30.0F);
+      x -= (*it)->width();
+      (*it)->setPosition(x, std::round(mid - bh / 2.0F));
+      x -= 2.0F;
+    }
+    x -= 14.0F;
+    const float ch = m_lookChip->place(renderer, 200.0F);
+    x -= m_lookChip->width();
+    m_lookChip->setPosition(x, std::round(mid - ch / 2.0F));
+    x -= 12.0F;
+    const float brandEnd = m_brandSub->x() + m_brandSub->width() + 24.0F;
+    const float searchW = std::clamp(x - brandEnd, 120.0F, kSearchW);
+    const float sh = m_search->place(renderer, searchW);
+    m_search->setPosition(std::max(brandEnd, x - searchW), std::round(mid - sh / 2.0F));
   }
 
   void SettingsApp::layoutScene(Renderer& renderer) {
@@ -597,48 +655,41 @@ namespace kusanagi {
     m_bg->setSize(w, h);
     m_bg->setFill(sp::bgPanel(std::max(0.9F, sp::get<float>("panel.opacity", 0.95F))));
 
+    layoutHeader(renderer);
     layoutSidebar(renderer);
-    m_divider->setPosition(kSidebarW, 0.0F);
-    m_divider->setSize(1.0F, h);
-    m_divider->setFill(sp::textA(0.06F));
+    const float top = kHeaderH + 1.0F;
+    m_divider->setPosition(kSidebarW, top);
+    m_divider->setSize(1.0F, std::max(0.0F, h - top));
+    m_divider->setFill(sp::outline());
 
     const float mainX = kSidebarW + 1.0F;
     const float mainW = std::max(1.0F, w - mainX);
-    m_main->setPosition(mainX, 0.0F);
-    m_main->setSize(mainW, h);
+    m_main->setPosition(mainX, top);
+    m_main->setSize(mainW, std::max(1.0F, h - top));
+    const float mainH = m_main->height();
 
+    const float pageW = std::max(1.0F, std::min(kPageMaxW, mainW - 2.0F * kPageX));
     m_headName->measure(renderer);
-    m_headDesc->setMaxWidth(std::max(1.0F, mainW - 36.0F - 64.0F - 20.0F));
+    m_headDesc->setMaxWidth(pageW);
     m_headDesc->measure(renderer);
-    const float colH = m_headName->height() + 3.0F + m_headDesc->height();
-    const float rowH = std::max(48.0F, colH);
-    const float tileY = 30.0F + std::round((rowH - 48.0F) / 2.0F);
-    m_headTile->setPosition(36.0F, tileY);
-    m_headTile->setSize(48.0F, 48.0F);
-    verticalGradient(*m_headTile, withAlpha(sp::accent(), 0.32F), withAlpha(sp::accent2(), 0.16F), 15.0F);
-    m_headIcon->measure(renderer);
-    m_headIcon->setPosition(36.0F + std::round((48.0F - m_headIcon->width()) / 2.0F),
-                            tileY + std::round((48.0F - m_headIcon->height()) / 2.0F));
-    const float cy = 30.0F + std::round((rowH - colH) / 2.0F);
-    m_headName->setPosition(36.0F + 48.0F + 16.0F, cy);
-    m_headDesc->setPosition(36.0F + 48.0F + 16.0F, cy + m_headName->height() + 3.0F);
+    m_headName->setPosition(kPageX, 26.0F);
+    m_headDesc->setPosition(kPageX, 26.0F + m_headName->height() + 4.0F);
 
-    const float scrollTop = 30.0F + rowH + 24.0F;
+    const float scrollTop = 26.0F + m_headName->height() + 4.0F + m_headDesc->height() + 22.0F;
     m_scroller->setPosition(0.0F, scrollTop);
-    m_scroller->setSize(mainW, std::max(0.0F, h - scrollTop));
+    m_scroller->setSize(mainW, std::max(0.0F, mainH - scrollTop));
 
     if (m_pageNeedsBuild) buildPage();
     if (m_pageBody != nullptr) {
-      const float pageW = std::min(760.0F, mainW - 72.0F);
-      m_pageH = m_pageBody->place(renderer, std::max(1.0F, pageW));
+      m_pageH = m_pageBody->place(renderer, pageW);
       m_pageBody->setPosition(0.0F, 0.0F);
     }
     const float contentH = m_pageH + 40.0F;
     const float maxOff = std::max(0.0F, contentH - m_scroller->height());
     if (m_scroll > maxOff) m_scroll = maxOff;
     if (m_scrollTarget > maxOff) m_scrollTarget = maxOff;
-    m_pageHolder->setPosition(36.0F, std::round(m_pageInY - m_scroll));
-    m_pageHolder->setSize(std::min(760.0F, mainW - 72.0F), m_pageH);
+    m_pageHolder->setPosition(kPageX, std::round(m_pageInY - m_scroll));
+    m_pageHolder->setSize(pageW, m_pageH);
 
     const float viewH = m_scroller->height();
     m_indicator->setVisible(contentH > viewH && viewH > 0.0F);
@@ -731,8 +782,41 @@ namespace kusanagi {
       requestRedraw();
       return;
     }
+    // Ctrl+Tab / Ctrl+Page Down and Ctrl+Shift+Tab / Ctrl+Page Up step through the pages.
+    if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0) {
+      const bool back = event.sym == XKB_KEY_Page_Up || event.sym == XKB_KEY_ISO_Left_Tab
+                        || (event.sym == XKB_KEY_Tab && (event.modifiers & KeyMod::Shift) != 0);
+      const bool fwd = !back && (event.sym == XKB_KEY_Page_Down || event.sym == XKB_KEY_Tab);
+      if (back || fwd) {
+        DeferredCall::callLater([this, back]() { stepPage(back ? -1 : 1); });
+        return;
+      }
+    }
     m_dispatcher.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
+    if (event.pressed && (event.sym == XKB_KEY_Tab || event.sym == XKB_KEY_ISO_Left_Tab)) followFocus();
     wakeAfterInput();
+  }
+
+  // Tab moved focus: scroll the page so the focused control is in view.
+  void SettingsApp::followFocus() {
+    InputArea* f = m_dispatcher.focusedArea();
+    if (f == nullptr || m_scroller == nullptr || m_pageHolder == nullptr) return;
+    bool inPage = false;
+    for (const Node* n = f; n != nullptr; n = n->parent()) {
+      if (n == m_pageHolder) inPage = true;
+    }
+    if (!inPage) return;
+    float fx = 0.0F, fy = 0.0F, sx = 0.0F, sy = 0.0F;
+    Node::absolutePosition(f, fx, fy);
+    Node::absolutePosition(m_scroller, sx, sy);
+    const float top = fy - sy;
+    const float bottom = top + f->height();
+    constexpr float kMargin = 48.0F;
+    if (top < kMargin) {
+      scrollPageTo(m_scroll + top - kMargin, true);
+    } else if (bottom > m_scroller->height() - kMargin) {
+      scrollPageTo(m_scroll + bottom - m_scroller->height() + kMargin, true);
+    }
   }
 
 } // namespace kusanagi

@@ -6,7 +6,8 @@
 #   kusanagi msg <target> <fn> [args]   talk to the running shell, e.g.  kusanagi msg launcher toggle
 #   kusanagi ipc                list every target and function msg understands
 #   kusanagi preset [name|next|list]    apply a look (default: list them)
-#   kusanagi look export <name>         write ~/kusanagi-looks/<name>.kusanagi (share it)
+#   kusanagi look export <name> [--wallpaper] [--no-scripts]   write ~/kusanagi-looks/<name>.kusanagi: your
+#                               whole setup in one file (with the scripts your bars use; --wallpaper adds it)
 #   kusanagi look import <file>         apply a shared look (ones that run commands: review in Settings)
 #   kusanagi greeter install|sync|preview|status|uninstall   the login screen (greetd, kusanagi-shell --greeter);
 #                               install needs sudo once
@@ -25,10 +26,15 @@
 #                               setup installs ddcutil + i2c access for monitors (sudo once)
 #   kusanagi bluetooth [toggle|on|off|status|setup]      Bluetooth; setup installs BlueZ and starts it (sudo once)
 #   kusanagi distro family|install-cmd …|updates|upgrade-cmd|storage   distro helpers (lib/distro.sh)
+#   kusanagi script new <name> [--widget|--menu|--bar]   write your own bar widget, menu or whole bar (Luau)
+#   kusanagi script list | examples [name…] | editor | docs | open <name> | log
+#                               your scripts · copy an example · set up editor autocomplete · the guide
 #   kusanagi setup              open the first-run setup
 #   kusanagi install [options]  the installer (install.sh). Installed from a package, it only does your part:
 #                               compositors, keybinds, autostart. The first `kusanagi` in a terminal runs it
 #   kusanagi setup-user         the same as  kusanagi install --user
+#   kusanagi completions zsh|bash|fish   tab completion for this command, e.g.
+#                               kusanagi completions zsh > ~/.zfunc/_kusanagi   (fish: > ~/.config/fish/completions/kusanagi.fish)
 #   kusanagi version | help
 set -u
 
@@ -70,6 +76,7 @@ settings_app() {   # settings_app toggle | page <name> | hide | open [page]
 # so the shell's full-screen click shields would hide your windows unless a layer rule exempts them
 mango_blur_conflict() {
     m="${XDG_CONFIG_HOME:-$HOME/.config}/mango"
+    [ -n "${S9WM_INSTANCE_SIGNATURE:-}" ] && m="${XDG_CONFIG_HOME:-$HOME/.config}/s9wm"
     [ -f "$m/config.conf" ] || return 1
     c=$(cat "$m"/*.conf 2>/dev/null)
     printf '%s\n' "$c" | grep -qE '^[[:space:]]*blur_layer[[:space:]]*=[[:space:]]*1' || return 1
@@ -144,16 +151,17 @@ native_call() {
 die() { echo "kusanagi: $*" >&2; exit 1; }
 # which compositor this session runs: mango hyprland niri sway labwc kde dwl, "other", or "" (no Wayland here)
 compositor() {
-    if [ -n "${MANGO_INSTANCE_SIGNATURE:-}" ]; then echo mango
+    if [ -n "${S9WM_INSTANCE_SIGNATURE:-}" ] || [ -n "${MANGO_INSTANCE_SIGNATURE:-}" ]; then echo mango
     elif [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then echo hyprland
     elif [ -n "${NIRI_SOCKET:-}" ]; then echo niri
     elif [ -n "${SWAYSOCK:-}" ]; then echo sway
     elif [ -n "${LABWC_PID:-}" ]; then echo labwc
     elif [ -n "${KUSANAGI_DWL_PID:-}" ]; then echo dwl
     else case "${XDG_CURRENT_DESKTOP:-}:${XDG_SESSION_DESKTOP:-}" in
-        *[Mm]ango*) echo mango ;; *[Hh]ypr*) echo hyprland ;; *niri*) echo niri ;; *[Ss]way*) echo sway ;;
+        *s9wm*|*[Mm]ango*) echo mango ;; *[Hh]ypr*) echo hyprland ;; *niri*) echo niri ;; *[Ss]way*) echo sway ;;
         *labwc*) echo labwc ;; *KDE*|*[Pp]lasma*) echo kde ;; *dwl*) echo dwl ;;
-        *) if command -v mmsg >/dev/null && pgrep -x mango >/dev/null 2>&1; then echo mango
+        *) if { command -v s9msg >/dev/null && pgrep -x s9wm >/dev/null 2>&1; } ||
+              { command -v mmsg >/dev/null && pgrep -x mango >/dev/null 2>&1; }; then echo mango
            elif [ -n "${WAYLAND_DISPLAY:-}" ]; then echo other; fi ;;
     esac; fi
 }
@@ -194,11 +202,39 @@ launch() {
     # running from a checkout: its assets are next to it
     case $b in "$ROOT"/*) export KUSANAGI_ASSETS_DIR="$ROOT/native/assets" ;; esac
     # freed pages go back at once (decay 0), so jemalloc's background purge thread (it wakes the shell ~4x/s) can stay off
+    # A small supervisor: a crash brings the shell straight back; three crashes in a minute bring it back in
+    # safe mode (no scripts or plugins, the plain bar) with a notification saying why; if even that keeps
+    # crashing it gives up. A deliberate stop leaves a marker so it isn't mistaken for a crash.
+    rt=$(supervisor_dir); mkdir -p "$rt"; rm -f "$rt/stopping" "$rt/safe-mode" "$rt/safe-noted"
     MALLOC_CONF=background_thread:false,narenas:1,tcache:false,dirty_decay_ms:0,muzzy_decay_ms:0,retain:false \
-        setsid -f "$b" >/dev/null 2>&1 </dev/null
+        setsid -f sh -c '
+            b=$1; rt=$2; crashes=""
+            while :; do
+                if [ -f "$rt/safe-mode" ]; then
+                    [ -f "$rt/safe-noted" ] || { : > "$rt/safe-noted"; ( sleep 4; "$b" msg notification-show "Kusanagi is in safe mode" \
+                        "It crashed 3 times in a minute, so scripts and plugins are off and the bar is the plain one. Fix what changed, then run: kusanagi restart" ) >/dev/null 2>&1 & }
+                    KUSANAGI_SAFE_MODE=1 "$b"
+                else
+                    "$b"
+                fi
+                rc=$?
+                [ -f "$rt/stopping" ] && exit 0
+                [ "$rc" -eq 0 ] && exit 0
+                now=$(date +%s)
+                echo "$(date "+%F %T") kusanagi-shell exited $rc" >> "$rt/crashes.log"
+                kept=""; for c in $crashes; do [ $((now - c)) -lt 60 ] && kept="$kept $c"; done
+                crashes="$kept $now"
+                set -- $crashes; n=$#; set -- "$b" "$rt"
+                if [ "$n" -ge 3 ]; then
+                    [ -f "$rt/safe-mode" ] && exit "$rc"   # crashing even in safe mode: stop trying
+                    : > "$rt/safe-mode"; crashes=""
+                fi
+                sleep 1
+            done' sh "$b" "$rt" >/dev/null 2>&1 </dev/null
     i=0; while [ $i -lt 30 ] && ! running; do sleep 0.1; i=$((i + 1)); done
     running
 }
+supervisor_dir() { echo "${XDG_RUNTIME_DIR:-/tmp}/kusanagi-supervisor-$(id -u)"; }
 
 start() {
     running && { echo "kusanagi is already running"; return 0; }
@@ -209,6 +245,7 @@ start() {
 }
 
 stop() {
+    rt=$(supervisor_dir); mkdir -p "$rt" && : > "$rt/stopping"   # tells the supervisor this isn't a crash
     [ -n "$(instance_pids)" ] || { echo "kusanagi isn't running"; return 0; }
     i=0; while [ $i -lt 20 ] && [ -n "$(instance_pids)" ]; do sleep 0.1; i=$((i + 1)); done
     # still there (wedged): make sure it goes
@@ -411,7 +448,7 @@ doctor() {
 
     printf '\n%sSession%s\n' "$B" "$N"
     case $(compositor) in
-        mango)    ok "compositor: mango" ;;
+        mango)    if [ -n "${S9WM_INSTANCE_SIGNATURE:-}" ]; then ok "compositor: s9wm"; else ok "compositor: mango"; fi ;;
         hyprland) ok "compositor: Hyprland" ;;
         niri)     ok "compositor: niri" ;;
         sway)     ok "compositor: sway" ;;
@@ -506,6 +543,190 @@ greeter_sync() {   # greeter_sync [-q]
     return $rc
 }
 
+# ---------------------------------------------------------------- scripts (your own bar, widgets, menus)
+MODULES="$CONF/modules"
+# Kusanagi's assets: the running build's, this checkout's, or the installed package's
+assets_dir() {
+    for d in "${KUSANAGI_APP_ASSETS_DIR:-}" "$ROOT/native/assets" "$ROOT/../../share/kusanagi/assets"; do
+        [ -n "$d" ] && [ -d "$d/scripts" ] && { readlink -f "$d"; return 0; }
+    done
+    return 1
+}
+script_kind() { sed -n 's/^--! *\(widget\|bar\|panel\|menu\|service\|launcher\|desktop\|shortcut\|layer\) *$/\1/p' "$1" | head -n 1; }
+script_about() { sed -n '/^--[^!]/{s/^-- *//p;q}' "$1"; }
+# luau-lsp (VS Code "Luau Language Server", Neovim, Zed, Helix) reads kusanagi.d.luau for autocomplete
+script_editor() {
+    a=$(assets_dir) || die "can't find Kusanagi's scripts folder (assets/scripts)"
+    mkdir -p "$MODULES/.kusanagi" "$MODULES/.vscode"
+    cp "$a/scripts/kusanagi.d.luau" "$MODULES/.kusanagi/kusanagi.d.luau"
+    [ -f "$MODULES/.luaurc" ] || printf '{\n  "languageMode": "nonstrict",\n  "lint": { "*": true }\n}\n' > "$MODULES/.luaurc"
+    [ -f "$MODULES/.vscode/settings.json" ] || cat > "$MODULES/.vscode/settings.json" <<'JSON'
+{
+  "luau-lsp.types.definitionFiles": [".kusanagi/kusanagi.d.luau"],
+  "luau-lsp.types.roblox": false,
+  "luau-lsp.platform.type": "standard",
+  "luau-lsp.sourcemap.enabled": false,
+  "files.associations": { "*.luau": "luau" }
+}
+JSON
+}
+script_cmd() {
+    sub=${1:-list}; [ $# -gt 0 ] && shift
+    case "$sub" in
+        new)
+            name=""; kind=widget
+            for x in "$@"; do case "$x" in
+                --widget) kind=widget ;; --menu|--panel) kind=menu ;; --bar) kind=bar ;;
+                -*) die "unknown option $x — kusanagi script new <name> [--widget|--menu|--bar]" ;;
+                *) name=$x ;;
+            esac; done
+            [ -n "$name" ] || die "usage: kusanagi script new <name> [--widget|--menu|--bar]"
+            case "$name" in *[!a-z0-9_-]*|-*) die "a script name is lowercase letters, digits, - and _ (e.g. weather, my-bar)" ;; esac
+            a=$(assets_dir) || die "can't find Kusanagi's scripts folder (assets/scripts)"
+            f="$MODULES/$name.luau"
+            [ -e "$f" ] && die "$f already exists — open it with: kusanagi script open $name"
+            mkdir -p "$MODULES"
+            sed "s/NAME/$name/g" "$a/scripts/templates/$kind.luau" > "$f"
+            script_editor
+            echo "wrote $f"
+            case "$kind" in
+                widget) echo "put it in a bar: Settings → Scripts → Add to bar, or a bar entry { \"type\": \"script\", \"name\": \"$name\" }" ;;
+                menu)   echo "open it: kusanagi msg panel-toggle user/$name:main   (or from a widget: kusanagi.togglePanel(\"user/$name:main\"))" ;;
+                bar)    echo "use it as a bar: Settings → Scripts → Use as bar, or in settings.json  \"bars\": [ { \"position\": \"top\", \"size\": 32, \"script\": \"$name\" } ]" ;;
+            esac
+            echo "save the file and it reloads by itself · autocomplete: open $MODULES in your editor (luau-lsp)"
+            if [ -t 1 ] && [ -n "${VISUAL:-${EDITOR:-}}" ]; then exec ${VISUAL:-$EDITOR} "$f"; fi
+            ;;
+        list)
+            [ -d "$MODULES" ] || { echo "no scripts yet — make one: kusanagi script new <name>"; return 0; }
+            found=0
+            for f in "$MODULES"/*.luau; do
+                [ -e "$f" ] || continue; found=1
+                k=$(script_kind "$f"); printf '%-20s %-8s %s\n' "$(basename "$f" .luau)" "${k:-widget}" "$(script_about "$f")"
+            done
+            [ $found = 1 ] || echo "no scripts yet — make one: kusanagi script new <name>"
+            ;;
+        examples)
+            a=$(assets_dir) || die "can't find Kusanagi's scripts folder (assets/scripts)"
+            if [ $# -eq 0 ]; then
+                for f in "$a"/scripts/examples/*.luau; do
+                    k=$(script_kind "$f"); printf '%-14s %-7s %s\n' "$(basename "$f" .luau)" "${k:-widget}" "$(script_about "$f")"
+                done
+                echo; echo "copy one (or --all) into your scripts: kusanagi script examples <name…>"
+                return 0
+            fi
+            [ "$1" = --all ] && set -- $(for f in "$a"/scripts/examples/*.luau; do basename "$f" .luau; done)
+            mkdir -p "$MODULES"
+            for n in "$@"; do
+                n=${n%.luau}; src="$a/scripts/examples/$n.luau"
+                [ -f "$src" ] || die "no example called $n — see: kusanagi script examples"
+                if [ -e "$MODULES/$n.luau" ]; then echo "skipped $n (you already have $MODULES/$n.luau)"
+                else cp "$src" "$MODULES/$n.luau" && echo "added $MODULES/$n.luau"; fi
+            done
+            script_editor
+            ;;
+        editor)
+            script_editor
+            echo "autocomplete is set up in $MODULES:"
+            echo "  VS Code / VSCodium: install \"Luau Language Server\" (JohnnyMorganz.luau-lsp), then open that folder"
+            echo "  Neovim (lspconfig):  require('lspconfig').luau_lsp.setup({ cmd = { 'luau-lsp', 'lsp',"
+            echo "                         '--definitions=$MODULES/.kusanagi/kusanagi.d.luau' } })"
+            echo "  Helix / Zed / others: run luau-lsp with --definitions=$MODULES/.kusanagi/kusanagi.d.luau"
+            ;;
+        docs)
+            a=$(assets_dir) || die "can't find Kusanagi's scripts folder (assets/scripts)"
+            g="$a/scripts/GUIDE.md"
+            if [ -t 1 ]; then ${PAGER:-less} "$g"; else cat "$g"; fi
+            ;;
+        open|edit)
+            [ $# -ge 1 ] || die "usage: kusanagi script open <name>"
+            f="$MODULES/${1%.luau}.luau"; [ -f "$f" ] || die "no script $f — make it: kusanagi script new ${1%.luau}"
+            exec ${VISUAL:-${EDITOR:-mousepad}} "$f"
+            ;;
+        log)
+            f="${XDG_CACHE_HOME:-$HOME/.cache}/kusanagi/kusanagi-shell.log"
+            grep -E 'luau|plugins|plugin-panel|plugin-widget|user/' "$f" 2>/dev/null | tail -n "${1:-40}"
+            ;;
+        *) die "usage: kusanagi script new <name> [--widget|--menu|--bar] | list | examples [name…] | editor | docs | open <name> | log" ;;
+    esac
+}
+
+# ---------------------------------------------------------------- tab completion
+COMPLETION_CMDS="start stop restart status msg ipc preset look greeter session settings log wallpaper screenshot colorpick edit doctor updates record brightness bluetooth distro setup install setup-user script completions version help"
+COMPLETION_PAGES="overview appearance bar workspaces panel wallpaper scripts launcher presets lock login notifications gamemode recording display sound bluetooth network storage updates about"
+completions() {
+    case "${1:-}" in
+        zsh) cat <<ZSH
+#compdef kusanagi
+_kusanagi() {
+  local -a cmds; cmds=(${COMPLETION_CMDS})
+  if (( CURRENT == 2 )); then _describe 'command' cmds; return; fi
+  case \$words[2] in
+    script|scripts)
+      if (( CURRENT == 3 )); then _values 'action' new list examples editor docs open log; return; fi
+      case \$words[3] in
+        open|edit) local -a s; s=(\${XDG_CONFIG_HOME:-\$HOME/.config}/kusanagi/modules/*.luau(N:t:r)); (( \$#s )) && _values 'script' \$s ;;
+        new) _values 'kind' --widget --menu --bar ;;
+      esac ;;
+    look) if (( CURRENT == 3 )); then _values 'action' export import; else _files; fi ;;
+    wallpaper) _alternative 'actions:action:(restore get pick)' 'files:file:_files' ;;
+    settings) _values 'page' ${COMPLETION_PAGES} ;;
+    brightness) _values 'action' up down get setup detect set ;;
+    bluetooth) _values 'action' toggle on off status setup ;;
+    record) _values 'action' replay save record stream stop status ;;
+    screenshot) _values 'mode' region full ;;
+    greeter) _values 'action' install sync preview status uninstall ;;
+    updates) _values 'action' count list upgrade ;;
+    completions) _values 'shell' zsh bash fish ;;
+  esac
+}
+_kusanagi "\$@"
+ZSH
+        ;;
+        bash) cat <<BASH
+_kusanagi() {
+  local cur=\${COMP_WORDS[COMP_CWORD]} cmd=\${COMP_WORDS[1]} words=""
+  if [ "\$COMP_CWORD" -eq 1 ]; then COMPREPLY=(\$(compgen -W "${COMPLETION_CMDS}" -- "\$cur")); return; fi
+  case "\$cmd" in
+    script|scripts)
+      if [ "\$COMP_CWORD" -eq 2 ]; then words="new list examples editor docs open log"
+      elif [ "\${COMP_WORDS[2]}" = open ] || [ "\${COMP_WORDS[2]}" = edit ]; then
+        for f in "\${XDG_CONFIG_HOME:-\$HOME/.config}"/kusanagi/modules/*.luau; do [ -e "\$f" ] && f=\${f##*/} && words="\$words \${f%.luau}"; done
+      elif [ "\${COMP_WORDS[2]}" = new ]; then words="--widget --menu --bar"; fi ;;
+    look) if [ "\$COMP_CWORD" -eq 2 ]; then words="export import"; else COMPREPLY=(\$(compgen -f -- "\$cur")); return; fi ;;
+    wallpaper) COMPREPLY=(\$(compgen -W "restore get pick" -f -- "\$cur")); return ;;
+    settings) words="${COMPLETION_PAGES}" ;;
+    brightness) words="up down get setup detect set" ;;
+    bluetooth) words="toggle on off status setup" ;;
+    record) words="replay save record stream stop status" ;;
+    screenshot) words="region full" ;;
+    greeter) words="install sync preview status uninstall" ;;
+    updates) words="count list upgrade" ;;
+    completions) words="zsh bash fish" ;;
+  esac
+  COMPREPLY=(\$(compgen -W "\$words" -- "\$cur"))
+}
+complete -F _kusanagi kusanagi
+BASH
+        ;;
+        fish) cat <<FISH
+complete -c kusanagi -f
+complete -c kusanagi -n __fish_use_subcommand -a "${COMPLETION_CMDS}"
+complete -c kusanagi -n "__fish_seen_subcommand_from script scripts; and not __fish_seen_subcommand_from new list examples editor docs open log" -a "new list examples editor docs open log"
+complete -c kusanagi -n "__fish_seen_subcommand_from open edit" -a "(path basename -E (set -q XDG_CONFIG_HOME; and echo \$XDG_CONFIG_HOME; or echo ~/.config)/kusanagi/modules/*.luau 2>/dev/null)"
+complete -c kusanagi -n "__fish_seen_subcommand_from new" -a "--widget --menu --bar"
+complete -c kusanagi -n "__fish_seen_subcommand_from look" -a "export import"
+complete -c kusanagi -n "__fish_seen_subcommand_from settings" -a "${COMPLETION_PAGES}"
+complete -c kusanagi -n "__fish_seen_subcommand_from brightness" -a "up down get setup detect set"
+complete -c kusanagi -n "__fish_seen_subcommand_from bluetooth" -a "toggle on off status setup"
+complete -c kusanagi -n "__fish_seen_subcommand_from record" -a "replay save record stream stop status"
+complete -c kusanagi -n "__fish_seen_subcommand_from completions" -a "zsh bash fish"
+FISH
+        ;;
+        *) die "usage: kusanagi completions zsh|bash|fish" ;;
+    esac
+}
+
 cmd=${1:-start}; [ $# -gt 0 ] && shift
 case "$cmd" in
     start)    first_use; start ;;
@@ -592,12 +813,14 @@ case "$cmd" in
                   exit $rc
               done ;;
     look)     case "${1:-}" in
-                  export) [ $# -ge 2 ] || die "usage: kusanagi look export <name>"; native_call preset exportLook "$2" ;;
+                  export) [ $# -ge 2 ] || die "usage: kusanagi look export <name> [--wallpaper] [--no-scripts]"; shift; native_call preset exportLook "$*" ;;
                   import) [ $# -ge 2 ] || die "usage: kusanagi look import <file>"
                           f=$(readlink -f "$2") || die "no such file: $2"; native_call preset importLook "$f" ;;
                   *)      die "usage: kusanagi look export <name> | import <file>" ;;
               esac ;;
     settings) settings_app open "${1:-}" ;;
+    script|scripts) script_cmd "$@" ;;
+    completions) completions "$@" ;;
     log)      f="${XDG_CACHE_HOME:-$HOME/.cache}/kusanagi/kusanagi-shell.log"
               [ -f "$f" ] || die "no log yet ($f)"
               if [ "${1:-}" = -f ]; then exec tail -f "$f"; else exec cat "$f"; fi ;;

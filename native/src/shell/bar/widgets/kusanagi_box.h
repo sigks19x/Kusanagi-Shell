@@ -51,6 +51,9 @@ public:
   void apply(const nlohmann::json& eff, bool hovered, bool vertical, float x, float y, float w, float h, float scale);
   // Runs the last apply() again so colours pick up the current palette.
   void reapply();
+  // The body's rect (in the coordinates apply() got) and its largest corner radius, when it's painted fully
+  // opaque; false for see-through, gradient-with-alpha or hidden boxes.
+  [[nodiscard]] bool opaqueBody(float& x, float& y, float& w, float& h, float& radius) const;
 
 private:
   struct HalfPlane {

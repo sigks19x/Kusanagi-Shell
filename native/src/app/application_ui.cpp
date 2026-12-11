@@ -1,43 +1,18 @@
 #include "app/main_loop.h"
+#include "shell/bar/widgets/plugin_widget.h"
 #include "application.h"
 #include "application_internal.h"
 #include "compositors/compositor_detect.h"
 #include "config/config_types.h"
-#include "core/build_info.h"
 #include "core/deferred_call.h"
-#include "core/files/resource_paths.h"
-#include "core/input/keybind_matcher.h"
 #include "core/log.h"
-#include "core/process/process.h"
-#include "cursor-shape-v1-client-protocol.h"
-#include "dbus/accounts/accounts_service.h"
-#include "dbus/bluetooth/bluetooth_agent.h"
-#include "dbus/bluetooth/bluetooth_service.h"
-#include "dbus/idle/screensaver_poll_source.h"
 #include "dbus/idle/screensaver_service.h"
 #include "dbus/logind/logind_service.h"
-#include "dbus/mpris/mpris_service.h"
-#include "dbus/network/inetwork_service.h"
-#include "dbus/network/network_manager_service.h"
-#include "dbus/network/network_secret_agent.h"
-#include "dbus/network/wpa_supplicant_service.h"
 #include "dbus/notification/kde_notification_client.h"
-#include "dbus/notification/notification_dbus_host.h"
 #include "dbus/notification/notification_service.h"
-#include "dbus/polkit/polkit_agent.h"
-#include "dbus/polkit/polkit_poll_source.h"
-#include "dbus/polkit/polkit_session_support.h"
-#include "dbus/power/power_profiles_service.h"
-#include "dbus/session_bus.h"
-#include "dbus/session_bus_poll_source.h"
-#include "dbus/system_bus.h"
-#include "dbus/system_bus_poll_source.h"
-#include "dbus/tray/tray_service.h"
-#include "dbus/upower/upower_service.h"
 #include "debug/debug_service.h"
 #include "i18n/i18n.h"
 #include "i18n/i18n_service.h"
-#include "ipc/ipc_arg_parse.h"
 #include "launcher/app_provider.h"
 #include "launcher/dmenu_provider.h"
 #include "launcher/emoji_provider.h"
@@ -49,24 +24,21 @@
 #include "launcher/wallpaper_provider.h"
 #include "launcher/window_provider.h"
 #include "notification/notifications.h"
-#include "pipewire/pipewire_poll_source.h"
 #include "pipewire/pipewire_service.h"
 #include "pipewire/pipewire_spectrum.h"
-#include "pipewire/pipewire_spectrum_poll_source.h"
-#include "pipewire/sound_player.h"
-#include "render/animation/motion_service.h"
 #include "render/backend/render_backend.h"
-#include "render/core/texture_manager.h"
 #include "render/text/font_weight_catalog.h"
+#include "render/text/system_font.h"
 #include "scripting/plugin_ipc.h"
-#include "scripting/plugin_manifest.h"
-#include "scripting/plugin_panel_shell.h"
-#include "scripting/plugin_registry.h"
 #include "scripting/plugin_runtime_context.h"
 #include "shell/clipboard/clipboard_panel.h"
 #include "shell/clipboard/clipboard_paste.h"
 #include "shell/control_center/control_center_panel.h"
 #include "shell/kusanagi/panel/control_panel.h"
+#include "shell/dialog_popup_settings.h"
+#include "shell/dialogs/color_picker_dialog.h"
+#include "shell/dialogs/file_dialog.h"
+#include "shell/dialogs/glyph_picker_dialog.h"
 #include "shell/launcher/launcher_panel.h"
 #include "shell/panel/plugin_panel.h"
 #include "shell/polkit/polkit_panel.h"
@@ -89,38 +61,25 @@
 #include "shell/tray/tray_drawer_panel.h"
 #include "shell/wallpaper/panel/wallpaper_panel.h"
 #include "shell/wallpaper/wallpaper_paths.h"
-#include "system/brightness_poll_source.h"
+#include "shell/wayland/foreign_toplevels.h"
+#include "shell/wayland/shell_globals.h"
 #include "system/brightness_service.h"
-#include "system/distro_info.h"
 #include "system/easyeffects_service.h"
-#include "system/system_monitor_service.h"
 #include "ui/app_icon_colorization.h"
 #include "ui/controls/context_menu_popup.h"
-#include "ui/controls/input.h"
-#include "ui/dialogs/color_picker_dialog.h"
-#include "ui/dialogs/file_dialog.h"
-#include "ui/dialogs/glyph_picker_dialog.h"
 #include "ui/style.h"
-#include "util/file_utils.h"
 #include "util/string_utils.h"
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <csignal>
 #include <cstdint>
-#include <filesystem>
-#include <limits>
-#include <malloc.h>
 #include <optional>
-#include <stdexcept>
 #include <string_view>
 #include <utility>
 
 namespace {
   constexpr Logger kLog("app");
 
-  [[nodiscard]] bool overviewTypeToLaunchEnabled(const ConfigService& configService) {
+  bool overviewTypeToLaunchEnabled(const ConfigService& configService) {
     if (compositors::isNiri()) {
       return configService.config().shell.niriOverviewTypeToLaunchEnabled;
     }
@@ -128,39 +87,54 @@ namespace {
   }
 } // namespace
 
+namespace {
+  // Debug-level timing of the UI start-up steps (KUSANAGI_LOG_LEVEL=debug).
+  template <typename F> void timedStep(const char* label, F&& fn) {
+    const auto t0 = std::chrono::steady_clock::now();
+    fn();
+    const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms >= 5.0F) kLog.debug("ui step {} took {:.1F}ms", label, ms);
+  }
+} // namespace
+
 void Application::initUi() {
-  initUiRenderSurfacesAndSettings();
-  initLockScreenAndSession();
-  initInputDispatch();
-  initPanelManagerAndPanels();
-  initNotificationAndOsd();
-  initBarDockAndLayout();
-  initWidgetControllersAndCallbacks();
+  timedStep("render+settings", [this] { initUiRenderSurfacesAndSettings(); });
+  timedStep("lock+session", [this] { initLockScreenAndSession(); });
+  timedStep("input", [this] { initInputDispatch(); });
+  timedStep("panels", [this] { initPanelManagerAndPanels(); });
+  timedStep("notifications+osd", [this] { initNotificationAndOsd(); });
+  timedStep("bar+dock", [this] { initBarDockAndLayout(); });
+  timedStep("widget controllers", [this] { initWidgetControllersAndCallbacks(); });
   // Wiring is complete and outputs are enumerated; build every per-output layer
   // surface once in canonical order. initialize() above only wired dependencies.
-  reconcileOutputSurfaces();
+  timedStep("output surfaces", [this] { reconcileOutputSurfaces(); });
+  // "Instant open": once startup has settled, load what the main panels need for their first open.
+  if (m_configService.config().shell.panel.preload) {
+    m_panelManager.prewarmPanels({"launcher", "control-center", "clipboard", "session"});
+  }
 }
 
 void Application::initUiRenderSurfacesAndSettings() {
 
-  m_renderContext.initialize(m_glShared);
-  m_renderContext.setGraphicsResetCallback([this](RenderGraphicsResetStatus status) { onGraphicsReset(status); });
+  timedStep("gl context", [this] { m_renderContext.initialize(m_glShared); });
+  m_renderContext.setAsyncTextureCache(&m_asyncTextureCache);
+  m_glShared.setGraphicsResetCallback([this](RenderGraphicsResetStatus status) { onGraphicsReset(status); });
   if (!m_glShared.hasSharedContext()) {
-    m_asyncTextureCache.setMakeCurrentCallback([this]() { m_renderContext.backend().makeCurrentNoSurface(); });
+    m_asyncTextureCache.setMakeCurrentCallback([this] { m_renderContext.backend().makeCurrentNoSurface(); });
   }
-  m_renderContext.setTextFontFamily(m_configService.config().shell.fontFamily);
+  timedStep("fonts", [this] { syncShellFont(); });
   Style::setRtl(i18n::Service::instance().rtl());
   m_renderContext.setTextBaseDirection(i18n::Service::instance().rtl());
   m_wallpaper.initialize(m_wayland, &m_configService, &m_renderContext, &m_sharedTextureCache, &m_themeService);
   m_backdrop.initialize(m_wayland, &m_configService, &m_sharedTextureCache, &m_glShared);
   m_settingsWindow.initialize(
       m_wayland, &m_configService, &m_renderContext, &m_dependencyService, m_upowerService.get(), &m_idleManager,
-      &m_compositorPlatform, m_accountsService.get()
+      &m_idleInhibitor, &m_compositorPlatform, m_accountsService.get()
   );
   m_settingsWindow.setPluginManager(&m_pluginManager);
   m_settingsWindow.setIpcService(&m_ipcService);
   m_settingsWindow.setAsyncTextureCache(&m_asyncTextureCache);
-  m_settingsWindow.setOpenDesktopWidgetEditor([this]() {
+  m_settingsWindow.setOpenDesktopWidgetEditor([this] {
     if (m_lockscreenWidgetsController.isEditing()) {
       m_lockscreenWidgetsController.exitEdit();
     }
@@ -173,7 +147,7 @@ void Application::initUiRenderSurfacesAndSettings() {
       );
     }
   });
-  m_settingsWindow.setOpenLockscreenWidgetEditor([this]() {
+  m_settingsWindow.setOpenLockscreenWidgetEditor([this] {
     if (!m_configService.isLockScreenEnabled()) {
       return;
     }
@@ -214,24 +188,67 @@ void Application::initUiRenderSurfacesAndSettings() {
   });
 }
 
+bool Application::syncShellFont() {
+  text::refreshSystemFont();
+  std::string family = text::resolveFontFamily(m_configService.config().shell.fontFamily);
+  const float scale = m_configService.config().accessibility.fontScale;
+  // Only the settings window follows the system font size, like other desktop apps; it rebuilds itself.
+  m_settingsWindow.setTextScale(scale * text::currentSystemFont().textScale(Style::fontSizeBody));
+  if (family == m_appliedFontFamily && scale == m_appliedTextScale) {
+    return false;
+  }
+  kLog.info("shell font: family='{}' text scale {:.2f}", family, scale);
+  m_renderContext.setTextFontFamily(family);
+  m_renderContext.setTextScale(scale);
+  m_appliedFontFamily = std::move(family);
+  m_appliedTextScale = scale;
+  return true;
+}
+
+void Application::refreshFontConsumers() {
+  text::invalidateFontWeightCatalogCache();
+  m_bar.reload();
+  m_dock.requestLayout();
+  m_desktopWidgetsController.requestLayout();
+  m_lockscreenWidgetsController.requestLayout();
+  m_panelManager.requestLayout();
+  m_notificationToast.requestLayout();
+  m_lockScreen.onFontChanged();
+  m_osdOverlay.requestLayout();
+  m_trayMenu.onFontChanged();
+  m_backdrop.onFontChanged();
+  m_settingsWindow.onFontChanged();
+  m_colorPickerDialogPopup.requestLayout();
+  m_glyphPickerDialogPopup.requestLayout();
+  m_fileDialogPopup.requestLayout();
+  m_searchPickerDialogPopup.requestLayout();
+}
 void Application::initLockScreenAndSession() {
   m_lockScreen.initialize(
       m_wayland, &m_renderContext, &m_configService, &m_sharedTextureCache, m_systemBus.get(), &m_compositorPlatform
   );
   m_lockScreen.setLoginBoxServices(&m_sessionActionRunner, m_mprisService.get(), &m_weatherService, &m_httpClient);
-  m_wallpaper.setAutomationGate([this]() { return !m_lockScreen.isActive(); });
-  m_configService.addReloadCallback([this]() {
+  m_wallpaper.setAutomationGate([this] {
+    if (m_lockScreen.isActive()) {
+      return false;
+    }
+    return !m_configService.config().wallpaper.automation.pauseOnFullscreen
+        || !m_compositorPlatform.foreignToplevels().hasFullscreenToplevel();
+  });
+  m_configService.addReloadCallback([this] {
     if (m_logindService != nullptr) {
       m_logindService->setSessionLockIntegrationEnabled(m_configService.isLockScreenEnabled());
       m_logindService->setLockBeforeSuspendEnabled(m_configService.shouldLockBeforeSuspend());
     }
     m_lockScreen.onConfigChanged();
     m_lockscreenWidgetsController.onLockStateChanged();
+    syncLockScreenDoNotDisturb();
   });
   m_lockScreen.setSessionHooks(
-      [this]() {
+      [this] {
         m_idleGraceOverlay.hide();
         m_lockscreenWidgetsController.onLockStateChanged();
+        syncLockScreenDoNotDisturb();
         m_idleManager.setSessionLocked(true);
         m_screenTimeService.setSessionLocked(true);
         m_hookManager.fire(HookKind::SessionLocked);
@@ -241,16 +258,18 @@ void Application::initLockScreenAndSession() {
         if (m_screenSaverService != nullptr) {
           m_screenSaverService->emitActiveChanged(true);
         }
-        releaseSleepDelayInhibitIfPending();
       },
-      [this]() {
+      [this] {
         m_idleGraceOverlay.hide();
         m_lockscreenWidgetsController.onLockStateChanged();
+        syncLockScreenDoNotDisturb();
         m_idleManager.setSessionLocked(false);
         m_screenTimeService.setSessionLocked(false);
         m_hookManager.fire(HookKind::SessionUnlocked);
         releaseSleepDelayInhibitIfPending();
         requestAllSurfacesRedraw();
+        // The bar skipped ticks while locked; refresh it now rather than at the next minute.
+        DeferredCall::callLater([this] { m_timeService.forceTick(); });
         if (m_logindService != nullptr) {
           m_logindService->setSessionLockedHint(false);
         }
@@ -258,24 +277,30 @@ void Application::initLockScreenAndSession() {
           m_screenSaverService->emitActiveChanged(false);
         }
       },
-      [this]() {
+      [this] {
         m_idleGraceOverlay.hide();
         m_lockscreenWidgetsController.onLockStateChanged();
+        syncLockScreenDoNotDisturb();
         releaseSleepDelayInhibitIfPending();
         requestAllSurfacesRedraw();
-      }
+      },
+      [this] { releaseSleepDelayInhibitIfPending(); }
   );
+  m_compositorPlatform.setOutputPowerChangeCallback([this] {
+    m_lockScreen.onOutputPowerChanged();
+    PluginWidget::setScreensAsleep(m_compositorPlatform.allOutputsOff());
+  });
   if (m_logindService != nullptr) {
     m_logindService->setSessionLockIntegrationEnabled(m_configService.isLockScreenEnabled());
     m_logindService->setLockBeforeSuspendEnabled(m_configService.shouldLockBeforeSuspend());
-    m_logindService->setLockCallback([this]() {
+    m_logindService->setLockCallback([this] {
       if (!m_configService.isLockScreenEnabled()) {
         return;
       }
       // lock() does nothing on an engaged lock, except turn a test lock (lock-test) into a real one.
       (void)m_lockScreen.lock();
     });
-    m_logindService->setUnlockCallback([this]() {
+    m_logindService->setUnlockCallback([this] {
       if (m_lockScreen.isActive()) {
         m_lockScreen.unlock();
       }
@@ -283,15 +308,15 @@ void Application::initLockScreenAndSession() {
   }
 
   SessionActionHooks sessionActionHooks;
-  sessionActionHooks.onLogout = [this]() { return m_hookManager.fireBlocking(HookKind::LoggingOut); };
-  sessionActionHooks.onReboot = [this]() { return m_hookManager.fireBlocking(HookKind::Rebooting); };
-  sessionActionHooks.onShutdown = [this]() { return m_hookManager.fireBlocking(HookKind::ShuttingDown); };
-  sessionActionHooks.onBeforePlainSuspend = [this]() { m_skipLockOnNextSleep = true; };
-  sessionActionHooks.onPlainSuspendAborted = [this]() { m_skipLockOnNextSleep = false; };
+  sessionActionHooks.onLogout = [this] { return m_hookManager.fireBlocking(HookKind::LoggingOut); };
+  sessionActionHooks.onReboot = [this] { return m_hookManager.fireBlocking(HookKind::Rebooting); };
+  sessionActionHooks.onShutdown = [this] { return m_hookManager.fireBlocking(HookKind::ShuttingDown); };
+  sessionActionHooks.onBeforePlainSuspend = [this] { m_skipLockOnNextSleep = true; };
+  sessionActionHooks.onPlainSuspendAborted = [this] { m_skipLockOnNextSleep = false; };
   m_sessionActionRunner.setHooks(std::move(sessionActionHooks));
   m_sessionActionRunner.setPowerConfig(m_configService.config().shell.session.power);
   m_configService.addReloadCallback(
-      [this]() { m_sessionActionRunner.setPowerConfig(m_configService.config().shell.session.power); }, "session-power"
+      [this] { m_sessionActionRunner.setPowerConfig(m_configService.config().shell.session.power); }, "session-power"
   );
 }
 
@@ -319,9 +344,15 @@ void Application::initInputDispatch() {
     if (m_fileDialogPopup.onPointerEvent(event)) {
       return;
     }
+    if (m_searchPickerDialogPopup.onPointerEvent(event)) {
+      return;
+    }
     // Region overlay is layer Overlay + exclusive keyboard; prefer it over the
     // widgets editors (Bottom / OnDemand) so confirm/cancel still work mid-edit.
     if (m_screenshotService.onPointerEvent(event)) {
+      return;
+    }
+    if (m_pluginLayerHost.onPointerEvent(event)) {
       return;
     }
     if (m_lockscreenWidgetsController.onPointerEvent(event)) {
@@ -348,26 +379,34 @@ void Application::initInputDispatch() {
     if (kusanagi::SetupApp::instance().onPointerEvent(event)) {
       return;
     }
-    if (m_settingsWindow.onPointerEvent(event))
+    if (m_settingsWindow.onPointerEvent(event)) {
       return;
-    if (m_bar.onPointerEvent(event))
+    }
+    if (m_bar.onPointerEvent(event)) {
       return;
-    if (m_dock.onPointerEvent(event))
+    }
+    if (m_dock.onPointerEvent(event)) {
       return;
-    if (m_panelManager.onPointerEvent(event))
+    }
+    if (m_panelManager.onPointerEvent(event)) {
       return;
-    if (m_hotCorners.onPointerEvent(event))
+    }
+    if (m_hotCorners.onPointerEvent(event)) {
       return;
+    }
     m_notificationToast.onPointerEvent(event);
   });
 
-  m_wayland.setLockKeysChangeCallback([this]() {
+  m_wayland.setLockKeysChangeCallback([this] {
     if (m_lockScreen.isActive()) {
       m_lockScreen.onLockKeysChanged();
     }
   });
   m_wayland.setKeyboardModifiersCallback([this](std::uint32_t modifiers) {
     m_windowSwitcher.onKeyboardModifiers(modifiers);
+    m_screenshotService.onModifiersChanged();
+    m_lockscreenWidgetsController.onKeyboardModifiers(modifiers);
+    m_desktopWidgetsController.onKeyboardModifiers(modifiers);
   });
   m_wayland.setKeyboardEventCallback([this](const KeyboardEvent& event) {
     if (m_lockScreen.isActive()) {
@@ -394,15 +433,20 @@ void Application::initInputDispatch() {
       m_fileDialogPopup.onKeyboardEvent(event);
       return;
     }
+    if (m_searchPickerDialogPopup.isOpen()) {
+      m_searchPickerDialogPopup.onKeyboardEvent(event);
+      return;
+    }
     if (m_screenshotService.onKeyboardEvent(event)) {
       return;
     }
-    if (m_lockscreenWidgetsController.isEditing()) {
-      m_lockscreenWidgetsController.onKeyboardEvent(event);
+    if (m_lockscreenWidgetsController.onKeyboardEvent(event)) {
       return;
     }
-    if (m_desktopWidgetsController.isEditing()) {
-      m_desktopWidgetsController.onKeyboardEvent(event);
+    if (m_desktopWidgetsController.onKeyboardEvent(event)) {
+      return;
+    }
+    if (m_pluginLayerHost.onKeyboardEvent(event)) {
       return;
     }
     if (kusanagi::SettingsApp::instance().ownsKeyboardSurface(m_wayland.lastKeyboardSurface())) {
@@ -423,10 +467,17 @@ void Application::initInputDispatch() {
     if (m_notificationToast.onKeyboardEvent(event)) {
       return;
     }
+    if (m_panelManager.onKeyboardEvent(event)) {
+      return;
+    }
     if (m_windowSwitcher.onKeyboardEvent(event)) {
       return;
     }
-    m_panelManager.onKeyboardEvent(event);
+  });
+  m_wayland.setKeyboardFocusCallback([this](wl_surface* surface, bool entered) {
+    if (!entered) {
+      m_panelManager.onKeyboardFocusLost(surface);
+    }
   });
 }
 
@@ -436,7 +487,7 @@ void Application::initPanelManagerAndPanels() {
   m_panelManager.setOpenSettingsWindowCallback([this](std::string context) {
     m_settingsWindow.open(std::move(context));
   });
-  m_panelManager.setCloseSettingsWindowCallback([this]() { m_settingsWindow.close(); });
+  m_panelManager.setCloseSettingsWindowCallback([this] { m_settingsWindow.close(); });
   m_panelManager.setToggleSettingsWindowCallback([this](std::string context) {
     if (m_settingsWindow.isOpen()) {
       m_settingsWindow.close();
@@ -444,26 +495,28 @@ void Application::initPanelManagerAndPanels() {
     }
     m_settingsWindow.open(std::move(context));
   });
-  m_panelManager.setCloseDesktopWidgetsEditorCallback([this]() {
+  m_panelManager.setCloseDesktopWidgetsEditorCallback([this] {
     if (m_desktopWidgetsController.isEditing()) {
       m_desktopWidgetsController.exitEdit();
     }
   });
-  m_settingsWindow.setOpenWallpaperPanel([this]() {
+  m_settingsWindow.setOpenWallpaperPanel([this] {
     wl_output* output = m_compositorPlatform.preferredInteractiveOutput(std::chrono::milliseconds(1200));
     m_panelManager.openPanel("wallpaper", PanelOpenRequest{.output = output});
   });
   m_settingsWindow.setCalendarService(&m_calendarService);
-  m_calendarService.setCredentialChangeCallback([this]() {
+  m_calendarService.setCredentialChangeCallback([this] {
     m_settingsWindow.onExternalOptionsChanged();
     retrySecretServiceConsumers();
   });
   m_settingsWindow.setClipboardService(&m_clipboardService);
-  m_clipboardService.setPersistenceChangeCallback([this]() { m_settingsWindow.onExternalOptionsChanged(); });
-  m_settingsWindow.setResetEncryptedStorage([this]() {
+  m_settingsWindow.setNotificationManager(&m_notificationManager);
+  m_clipboardService.setPersistenceChangeCallback([this] { m_settingsWindow.onExternalOptionsChanged(); });
+  m_settingsWindow.setResetEncryptedStorage([this] {
     const bool clipboardCleared = m_clipboardService.clearEncryptedPersistenceForRecovery();
     const bool calendarCleared = m_calendarService.clearEncryptedCacheForRecovery();
-    if (!clipboardCleared || !calendarCleared) {
+    const bool notificationsCleared = m_notificationManager.clearEncryptedHistoryForRecovery();
+    if (!clipboardCleared || !calendarCleared || !notificationsCleared) {
       m_settingsWindow.showTransientStatus(i18n::tr("settings.storage-recovery.error-delete"), true);
       m_settingsWindow.onExternalOptionsChanged();
       return;
@@ -526,7 +579,8 @@ void Application::initPanelManagerAndPanels() {
   m_configService.addReloadCallback([]() { kusanagi::wm::settingsChanged(); });
   ControlCenterPanel* controlCenterPanelPtr = nullptr;
   {
-    auto launcherPanel = std::make_unique<LauncherPanel>(&m_configService, &m_asyncTextureCache);
+    auto launcherPanel =
+        std::make_unique<LauncherPanel>(&m_configService, &m_asyncTextureCache);
     launcherPanel->addProvider(std::make_unique<AppProvider>(&m_configService, &m_compositorPlatform));
     // Kusanagi's search (apps, commands, the = > : / ? prefixes). The providers below answer //word.
     launcherPanel->addProvider(std::make_unique<KusanagiProvider>(&m_clipboardService, &m_ipcService));
@@ -538,14 +592,14 @@ void Application::initPanelManagerAndPanels() {
     launcherPanel->addProvider(std::make_unique<SessionProvider>(&m_configService, &m_sessionActionRunner));
     launcherPanel->addProvider(std::make_unique<MathProvider>(&m_clipboardService, &m_configService, &m_httpClient));
     launcherPanel->addProvider(std::make_unique<EmojiProvider>(&m_clipboardService));
-    launcherPanel->setCopiedActivationCallback([this]() {
+    launcherPanel->setCopiedActivationCallback([this] {
       const ClipboardAutoPasteMode mode = m_configService.config().shell.launcher.autoPaste;
       if (mode == ClipboardAutoPasteMode::Off) {
         return;
       }
       m_launcherAutoPasteTimer.stop();
-      m_launcherAutoPasteTimer.start(std::chrono::milliseconds(Style::animFast + 30), [this]() {
-        DeferredCall::callLater([this]() {
+      m_launcherAutoPasteTimer.start(std::chrono::milliseconds(Style::animFast + 30), [this] {
+        DeferredCall::callLater([this] {
           const ClipboardAutoPasteMode activeMode = m_configService.config().shell.launcher.autoPaste;
           (void)clipboard_paste::pasteEntry(false, activeMode, m_virtualKeyboardService);
         });
@@ -555,14 +609,14 @@ void Application::initPanelManagerAndPanels() {
     m_panelManager.registerPanel("launcher", std::move(launcherPanel));
   }
   m_configService.addReloadCallback(
-      [this]() {
+      [this] {
         if (m_launcherPanel != nullptr) {
           m_launcherPanel->syncUsageTrackingState();
         }
       },
       "launcher-usage"
   );
-  m_settingsWindow.setResetLauncherUsage([this]() {
+  m_settingsWindow.setResetLauncherUsage([this] {
     if (m_launcherPanel != nullptr) {
       m_launcherPanel->clearUsage();
     }
@@ -571,7 +625,7 @@ void Application::initPanelManagerAndPanels() {
         i18n::tr("notifications.internal.launcher-usage-reset-success")
     );
   });
-  m_settingsWindow.setResetScreenTime([this]() {
+  m_settingsWindow.setResetScreenTime([this] {
     m_screenTimeService.clearAll();
     notify::info(
         "Kusanagi", i18n::tr("notifications.internal.screen-time-reset"),
@@ -581,6 +635,8 @@ void Application::initPanelManagerAndPanels() {
   reloadPluginLauncherProviders();
   reloadDmenuProviders();
   reloadPluginPanels();
+  reloadPluginLayers();
+  m_configService.addReloadCallback([this] { m_pluginLayerHost.onConfigReload(); });
   m_overviewLauncherCapture.initialize(m_wayland, &m_renderContext, m_compositorPlatform, m_panelManager);
   m_overviewLauncherCapture.setEnabled(overviewTypeToLaunchEnabled(m_configService));
   m_overviewLauncherCapture.setOpenLauncherCallback(
@@ -593,12 +649,12 @@ void Application::initPanelManagerAndPanels() {
         );
       }
   );
-  m_compositorPlatform.setOverviewChangeCallback([this]() {
+  m_compositorPlatform.setOverviewChangeCallback([this] {
     m_overviewLauncherCapture.sync();
     m_bar.scheduleSmartAutoHideReevaluation();
     m_dock.scheduleSmartAutoHideReevaluation();
   });
-  m_panelManager.setPanelOpenedCallback([this]() {
+  m_panelManager.setPanelOpenedCallback([this] {
     m_overviewLauncherCapture.sync();
     if (m_panelManager.isAttachedOpen()) {
       m_bar.revealAutoHideForAttachedPanel(
@@ -606,14 +662,14 @@ void Application::initPanelManagerAndPanels() {
       );
     }
   });
-  m_panelManager.setPanelClosedCallback([this]() {
+  m_panelManager.setPanelClosedCallback([this] {
     m_overviewLauncherCapture.sync();
     m_bar.rearmTooltipForHoveredWidget();
     m_bar.reevaluateAutoHide();
     // Widgets that stay visible while their panel is open re-evaluate on the next update.
     m_bar.refresh();
   });
-  m_configService.addReloadCallback([this]() {
+  m_configService.addReloadCallback([this] {
     m_overviewLauncherCapture.setEnabled(overviewTypeToLaunchEnabled(m_configService));
   });
   m_overviewLauncherCapture.sync();
@@ -637,14 +693,14 @@ void Application::initNotificationAndOsd() {
   m_notificationToast.initialize(
       m_wayland, m_compositorPlatform, &m_configService, &m_notificationManager, &m_renderContext, &m_httpClient
   );
-  m_configService.addReloadCallback([this]() { m_notificationToast.onConfigReload(); });
-  auto applyNotificationFilterConfig = [this]() {
+  m_configService.addReloadCallback([this] { m_notificationToast.onConfigReload(); });
+  auto applyNotificationFilterConfig = [this] {
     m_notificationManager.setFilters(m_configService.config().notification.filters);
   };
-  auto applyHistoryRetention = [this]() {
+  auto applyHistoryRetention = [this] {
     m_notificationManager.setHistoryRetentionHours(m_configService.config().notification.historyRetentionHours);
   };
-  auto applyDismissedHistory = [this]() {
+  auto applyDismissedHistory = [this] {
     m_notificationManager.setKeepDismissedInHistory(m_configService.config().notification.keepDismissedInHistory);
   };
   applyDismissedHistory();
@@ -676,13 +732,20 @@ void Application::initNotificationAndOsd() {
       m_wayland, &m_renderContext, m_mprisService.get(), &m_httpClient,
       [this](const Node* node) { return m_bar.popupParentContextForNode(node); }
   );
-  m_windowSwitcher.initialize(
-      m_wayland, &m_renderContext, m_compositorPlatform, &m_configService, &m_asyncTextureCache
+  m_windowSwitcher.initialize(m_wayland, &m_renderContext, m_compositorPlatform, &m_configService);
+  m_configService.addReloadCallback([this] { m_windowSwitcher.onConfigReload(); });
+  m_configService.addReloadCallback([this] { m_osdOverlay.onConfigReload(); });
+  m_scriptApi.setShowOsdHook(
+      [this](const std::string& icon, const std::string& value, std::optional<double> progress, bool inactive) {
+        m_osdOverlay.show(customOsdContent(icon, value, progress, inactive));
+      }
   );
-  m_configService.addReloadCallback([this]() { m_windowSwitcher.onConfigReload(); });
-  m_configService.addReloadCallback([this]() { m_osdOverlay.onConfigReload(); });
   m_idleGraceOverlay.initialize(m_wayland, &m_renderContext);
-  m_wayland.setIdleCapabilitiesReadyCallback([this]() { m_idleManager.reload(m_configService.config().idle); });
+  m_pluginIdleWatches.initialize(m_wayland);
+  m_wayland.extension<ShellGlobals>().setIdleCapabilitiesReadyCallback([this] {
+    m_idleManager.reload(m_configService.config().idle);
+    m_pluginIdleWatches.onCapabilitiesReady();
+  });
   m_idleManager.initialize(
       m_wayland,
       [this](
@@ -697,7 +760,7 @@ void Application::initNotificationAndOsd() {
         if (m_configService.isLockScreenEnabled()) {
           m_lockScreen.primeDesktopCaptures();
         }
-        DeferredCall::callLater([this, generation, fadeIn, done = std::move(onFadeComplete)]() mutable {
+        DeferredCall::callLater([this, generation, fadeIn, done = std::move(onFadeComplete)] mutable {
           if (generation != m_idleGraceOverlayGeneration) {
             return;
           }
@@ -720,8 +783,8 @@ void Application::initNotificationAndOsd() {
         return runIdleAction(action);
       }
   );
-  m_idleManager.setLiveIdleChangeCallback([this]() {
-    DeferredCall::callLater([this]() { m_settingsWindow.onIdleLiveStatusChanged(); });
+  m_idleManager.setLiveIdleChangeCallback([this] {
+    DeferredCall::callLater([this] { m_settingsWindow.onIdleLiveStatusChanged(); });
   });
   m_idleManager.reload(m_configService.config().idle);
   try {
@@ -729,8 +792,11 @@ void Application::initNotificationAndOsd() {
     if (m_screenSaverService->active()) {
       m_screenSaverService->setChangeCallback([this](std::int64_t locks) {
         m_idleManager.setScreenSaverInhibitLocks(locks);
+        m_pluginIdleWatches.setScreenSaverInhibited(locks > 0);
       });
       m_idleManager.setScreenSaverInhibitLocks(m_screenSaverService->inhibitLocks());
+      m_pluginIdleWatches.setScreenSaverInhibited(m_screenSaverService->inhibitLocks() > 0);
+      m_settingsWindow.setScreenSaverService(m_screenSaverService.get());
     } else {
       m_screenSaverService.reset();
     }
@@ -739,7 +805,7 @@ void Application::initNotificationAndOsd() {
     m_screenSaverService.reset();
   }
   m_configService.addReloadCallback(
-      [this]() {
+      [this] {
         if (m_configService.lastChange().idle) {
           m_idleManager.reload(m_configService.config().idle);
         }
@@ -749,9 +815,6 @@ void Application::initNotificationAndOsd() {
   m_audioOsd.bindOverlay(m_osdOverlay);
   m_audioOsd.setSoundPlayer(m_soundPlayer.get());
   m_screenshotService.setSoundPlayer(m_soundPlayer.get());
-  if (m_pipewireService != nullptr) {
-    m_audioOsd.primeFromService(*m_pipewireService);
-  }
   m_brightnessOsd.bindOverlay(m_osdOverlay);
   if (m_brightnessService != nullptr) {
     m_brightnessOsd.primeFromService(*m_brightnessService);
@@ -767,7 +830,7 @@ void Application::initNotificationAndOsd() {
   m_privacyOsd.bindOverlay(m_osdOverlay);
   m_privacyOsd.configure(m_configService.config());
   m_configService.addReloadCallback(
-      [this]() {
+      [this] {
         if (m_configService.lastChange().shell) {
           m_privacyOsd.onConfigReload(m_configService.config(), m_pipewireService.get());
           m_bar.refresh();
@@ -811,7 +874,7 @@ void Application::initBarDockAndLayout() {
       .screenshots = &m_screenshotService,
       .scriptApi = &m_scriptApi,
   });
-  m_idleInhibitor.setAnchorSurfacesProvider([this]() { return m_bar.caffeineAnchorSurfaces(); });
+  m_idleInhibitor.setAnchorSurfacesProvider([this] { return m_bar.caffeineAnchorSurfaces(); });
   m_panelManager.setOpenWidgetSettingsCallback([this](std::string barName, std::string widgetName) {
     m_settingsWindow.openToBarWidget(std::move(barName), std::move(widgetName));
   });
@@ -826,12 +889,15 @@ void Application::initBarDockAndLayout() {
   m_panelManager.setClickShieldExcludeRectsProvider([this](wl_output* output) {
     return m_bar.surfaceRectsForOutput(output);
   });
-  m_panelManager.setFocusGrabBarSurfacesProvider([this]() { return m_bar.allBarSurfaces(); });
+  m_panelManager.setFocusGrabBarSurfacesProvider([this] { return m_bar.allBarSurfaces(); });
   m_panelManager.setAttachedPanelAvailabilityCallback([this](wl_output* output, std::string_view barName) {
     return m_bar.canAttachPanelToBar(output, barName);
   });
   m_panelManager.setBarConfigProvider([this](wl_output* output, std::string_view barName) {
     return m_bar.configForBar(output, barName);
+  });
+  m_panelManager.setAttachedPanelStateCallback([this](wl_output* output, std::string_view barName, bool open) {
+    m_bar.setAttachedPanelOpen(output, barName, open);
   });
   m_panelManager.setAttachedPanelBarSettledCallback([this](wl_output* output, std::string_view barName) {
     return m_bar.isAttachedPanelBarSettled(output, barName);
@@ -844,14 +910,14 @@ void Application::initBarDockAndLayout() {
   });
   // When config reloads, refresh any open panel: bar-driven attached decoration restyle and
   // shell-driven compositor blur.
-  m_configService.addReloadCallback([this]() { m_panelManager.onConfigReloaded(); });
-  m_configService.addReloadCallback([this]() {
+  m_configService.addReloadCallback([this] { m_panelManager.onConfigReloaded(); });
+  m_configService.addReloadCallback([this] {
     if (m_configService.lastChange().shell) {
       reloadDmenuProviders();
     }
   });
-  m_configService.addReloadCallback([this]() { m_screenCorners.onConfigReload(); });
-  m_configService.addReloadCallback([this]() { m_hotCorners.onConfigReload(); });
+  m_configService.addReloadCallback([this] { m_screenCorners.onConfigReload(); });
+  m_configService.addReloadCallback([this] { m_hotCorners.onConfigReload(); });
 
   m_layerPopupHosts.registerHost(
       [this](wl_surface* surface) {
@@ -861,7 +927,7 @@ void Application::initBarDockAndLayout() {
         return m_desktopWidgetsController.popupParentContextForSurface(surface);
       },
       {}, {},
-      [this]() {
+      [this] {
         if (auto context = m_lockscreenWidgetsController.fallbackPopupParentContext(); context.has_value()) {
           return context;
         }
@@ -872,13 +938,13 @@ void Application::initBarDockAndLayout() {
       [this](wl_surface* surface) { return m_panelManager.popupParentContextForSurface(surface); },
       [this](wl_surface* surface) { m_panelManager.beginAttachedPopup(surface); },
       [this](wl_surface* surface) { m_panelManager.endAttachedPopup(surface); },
-      [this]() { return m_panelManager.fallbackPopupParentContext(); }
+      [this] { return m_panelManager.fallbackPopupParentContext(); }
   );
   m_layerPopupHosts.registerHost(
       [this](wl_surface* surface) { return m_bar.popupParentContextForSurface(surface); },
       [this](wl_surface* surface) { m_bar.beginAttachedPopup(surface); },
       [this](wl_surface* surface) { m_bar.endAttachedPopup(surface); },
-      [this]() {
+      [this] {
         return m_bar.preferredPopupParentContext(
             m_compositorPlatform.preferredInteractiveOutput(std::chrono::milliseconds(1200))
         );
@@ -886,14 +952,15 @@ void Application::initBarDockAndLayout() {
   );
   m_layerPopupHosts.registerHost(
       [this](wl_surface* surface) { return m_settingsWindow.popupParentContextForSurface(surface); }, {}, {},
-      [this]() { return m_settingsWindow.fallbackPopupParentContext(); }
+      [this] { return m_settingsWindow.fallbackPopupParentContext(); }
   );
 
-  m_colorPickerDialogPopup.initialize(m_wayland, m_configService, m_renderContext, m_layerPopupHosts);
-
-  m_glyphPickerDialogPopup.initialize(m_wayland, m_configService, m_renderContext, m_layerPopupHosts);
-
-  m_fileDialogPopup.initialize(m_wayland, m_configService, m_renderContext, m_layerPopupHosts, m_thumbnailService);
+  const auto dialogSettings = dialogPopupSettings(m_configService);
+  m_colorPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
+  m_glyphPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
+  m_fileDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts, m_thumbnailService);
+  m_searchPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
+  SearchPickerDialog::setPopup(&m_searchPickerDialogPopup);
   m_settingsWindow.initializeDialogPresenter(
       m_colorPickerDialogPopup, m_glyphPickerDialogPopup, m_fileDialogPopup, m_thumbnailService
   );
@@ -903,7 +970,7 @@ void Application::initBarDockAndLayout() {
 }
 
 void Application::initWidgetControllersAndCallbacks() {
-  auto shouldRefreshControlCenter = [this]() { return m_panelManager.isOpenPanel("control-center"); };
+  auto shouldRefreshControlCenter = [this] { return m_panelManager.isOpenPanel("control-center"); };
 
   m_dock.initialize(m_compositorPlatform, &m_configService, &m_renderContext);
   const DesktopWidgetScriptDeps desktopWidgetScriptDeps{
@@ -914,6 +981,7 @@ void Application::initWidgetControllersAndCallbacks() {
   };
   const DesktopWidgetRuntimeServices desktopWidgetRuntime{
       .calendar = &m_calendarService,
+      .platform = &m_compositorPlatform,
       .pipewire = m_pipewireService.get(),
       .pipewireSpectrum = m_pipewireSpectrum.get(),
       .weather = &m_weatherService,
@@ -947,10 +1015,10 @@ void Application::initWidgetControllersAndCallbacks() {
       .widgets = desktopWidgetServices,
       .lockscreenWidgets = &m_lockscreenWidgetsController,
   });
-  m_desktopWidgetsController.setOnEnterEditCallback([this]() { m_settingsWindow.closeForWidgetEditor(); });
-  m_lockscreenWidgetsController.setOnEnterEditCallback([this]() { m_settingsWindow.closeForWidgetEditor(); });
-  const auto restoreSettingsAfterWidgetEditor = [this]() {
-    DeferredCall::callLater([this]() {
+  m_desktopWidgetsController.setOnEnterEditCallback([this] { m_settingsWindow.closeForWidgetEditor(); });
+  m_lockscreenWidgetsController.setOnEnterEditCallback([this] { m_settingsWindow.closeForWidgetEditor(); });
+  const auto restoreSettingsAfterWidgetEditor = [this] {
+    DeferredCall::callLater([this] {
       if (!m_desktopWidgetsController.isEditing() && !m_lockscreenWidgetsController.isEditing()) {
         m_settingsWindow.reopenAfterWidgetEditor();
       }
@@ -958,40 +1026,32 @@ void Application::initWidgetControllersAndCallbacks() {
   };
   m_desktopWidgetsController.setOnExitEditCallback(restoreSettingsAfterWidgetEditor);
   m_lockscreenWidgetsController.setOnExitEditCallback(restoreSettingsAfterWidgetEditor);
-  m_iconThemePollSource.setChangeCallback([this]() { onIconThemeChanged(); });
+  m_iconThemePollSource.setChangeCallback([this] { onIconThemeChanged(); });
 
-  std::string lastShellFontFamily = m_configService.config().shell.fontFamily;
+  for (const auto& file : text::systemFontWatchFiles()) {
+    m_fileWatcher.watch(
+        file,
+        [this] {
+          if (syncShellFont()) {
+            refreshFontConsumers();
+          }
+        },
+        FileWatcher::WatchTrigger::WriteCompleted
+    );
+  }
+
   m_configService.addReloadCallback(
-      [this, lastShellFontFamily]() mutable {
-        const std::string& newShellFontFamily = m_configService.config().shell.fontFamily;
-        if (newShellFontFamily == lastShellFontFamily) {
-          return;
+      [this] {
+        if (syncShellFont()) {
+          refreshFontConsumers();
         }
-
-        lastShellFontFamily = newShellFontFamily;
-        text::invalidateFontWeightCatalogCache();
-        m_renderContext.setTextFontFamily(newShellFontFamily);
-        m_bar.reload();
-        m_dock.requestLayout();
-        m_desktopWidgetsController.requestLayout();
-        m_lockscreenWidgetsController.requestLayout();
-        m_panelManager.requestLayout();
-        m_notificationToast.requestLayout();
-        m_lockScreen.onFontChanged();
-        m_osdOverlay.requestLayout();
-        m_trayMenu.onFontChanged();
-        m_backdrop.onFontChanged();
-        m_settingsWindow.onFontChanged();
-        m_colorPickerDialogPopup.requestLayout();
-        m_glyphPickerDialogPopup.requestLayout();
-        m_fileDialogPopup.requestLayout();
       },
       "shell-font-family"
   );
 
   bool lastRtl = i18n::Service::instance().rtl();
   m_configService.addReloadCallback(
-      [this, lastRtl]() mutable {
+      [this, lastRtl] mutable {
         const bool rtl = i18n::Service::instance().rtl();
         if (rtl == lastRtl) {
           return;
@@ -1014,11 +1074,12 @@ void Application::initWidgetControllersAndCallbacks() {
         m_colorPickerDialogPopup.requestLayout();
         m_glyphPickerDialogPopup.requestLayout();
         m_fileDialogPopup.requestLayout();
+        m_searchPickerDialogPopup.requestLayout();
       },
       "shell-language-direction"
   );
 
-  m_timeService.setTickSecondCallback([this]() {
+  m_timeService.setTickCallback([this] {
     m_wallpaper.onSecondTick();
     if (m_lockScreen.isActive()) {
       m_lockscreenWidgetsController.onSecondTick();
@@ -1027,16 +1088,13 @@ void Application::initWidgetControllersAndCallbacks() {
       m_desktopWidgetsController.onSecondTick();
       m_lockscreenWidgetsController.onSecondTick();
       m_settingsWindow.onSecondTick();
-      if (m_configService.config().osd.kinds.keyboardLayout) {
-        m_keyboardLayoutOsd.onLayoutChanged(m_compositorPlatform, m_configService.config());
-      }
     }
-    m_idleManager.onSecondTick();
   });
+  m_timeService.setPrecisionProvider([this] { return timePrecisionNeeded(); });
+  m_timeService.setDeadlineProvider([this] { return m_wallpaper.nextAutomationDeadline(); });
 
   if (m_pipewireService != nullptr) {
-    m_audioOsd.suppressFor(std::chrono::milliseconds(2000));
-    m_pipewireService->setChangeCallback([this, shouldRefreshControlCenter]() {
+    m_pipewireService->setChangeCallback([this, shouldRefreshControlCenter] {
       if (m_pipewireSpectrum != nullptr) {
         m_pipewireSpectrum->handleAudioStateChanged();
       }
@@ -1050,6 +1108,8 @@ void Application::initWidgetControllersAndCallbacks() {
         m_privacyOsd.onPrivacyStateChanged(*m_pipewireService);
       }
     });
+    // The first sync can already have completed while the service was created, before this callback existed.
+    m_audioOsd.onAudioStateChanged(*m_pipewireService);
     m_pipewireService->setVolumePreviewCallback([this](bool isInput, std::uint32_t id, float volume, bool muted) {
       if (isInput) {
         m_audioOsd.showInput(id, volume, muted);
@@ -1059,7 +1119,7 @@ void Application::initWidgetControllersAndCallbacks() {
     });
   }
   if (m_easyEffectsService != nullptr) {
-    m_easyEffectsService->setChangeCallback([this, shouldRefreshControlCenter]() {
+    m_easyEffectsService->setChangeCallback([this, shouldRefreshControlCenter] {
       m_bar.refresh();
       if (shouldRefreshControlCenter()) {
         m_panelManager.refresh();
@@ -1073,4 +1133,18 @@ void Application::initWidgetControllersAndCallbacks() {
   // never occluded by shell chrome on their shared layer.
   m_screenCorners.initialize(m_wayland, &m_configService, &m_renderContext);
   m_hotCorners.initialize(m_wayland, &m_configService, &m_renderContext);
+}
+
+TimeService::Precision Application::timePrecisionNeeded() const {
+  // Only a visible clock that renders seconds needs the finer boundary. The
+  // bar, desktop, and lockscreen hosts each report only their live widgets.
+  if (m_bar.wantsSecondTicks()
+      || m_desktopWidgetsController.wantsSecondTicks()
+      || m_lockscreenWidgetsController.wantsSecondTicks()
+      || m_settingsWindow.wantsSecondTicks()) {
+    return TimeService::Precision::Second;
+  }
+  // Minute is the idle floor: it settles minute-aligned clocks. Wallpaper
+  // automation wakes through its own deadline instead.
+  return TimeService::Precision::Minute;
 }

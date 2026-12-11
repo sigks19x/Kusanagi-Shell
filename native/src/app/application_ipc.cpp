@@ -1,43 +1,23 @@
 #include "app/main_loop.h"
+#include "shell/bar/widgets/plugin_widget.h"
 #include "application.h"
 #include "application_internal.h"
 #include "cli/schema_msg.h"
-#include "compositors/compositor_detect.h"
+#include "scripting/plugin_registry.h"
+#include "scripting/script_error_view.h"
+#include "util/file_utils.h"
+
+#include <filesystem>
+#include <set>
 #include "config/config_types.h"
-#include "core/build_info.h"
-#include "core/deferred_call.h"
-#include "core/files/resource_paths.h"
-#include "core/input/keybind_matcher.h"
 #include "core/log.h"
-#include "core/process/process.h"
-#include "cursor-shape-v1-client-protocol.h"
-#include "dbus/accounts/accounts_service.h"
-#include "dbus/bluetooth/bluetooth_agent.h"
 #include "dbus/bluetooth/bluetooth_service.h"
-#include "dbus/idle/screensaver_poll_source.h"
-#include "dbus/idle/screensaver_service.h"
-#include "dbus/logind/logind_service.h"
 #include "dbus/mpris/mpris_service.h"
 #include "dbus/network/inetwork_service.h"
-#include "dbus/network/network_manager_service.h"
-#include "dbus/network/network_secret_agent.h"
-#include "dbus/network/wpa_supplicant_service.h"
 #include "dbus/notification/kde_notification_client.h"
-#include "dbus/notification/notification_dbus_host.h"
 #include "dbus/notification/notification_service.h"
-#include "dbus/polkit/polkit_agent.h"
-#include "dbus/polkit/polkit_poll_source.h"
-#include "dbus/polkit/polkit_session_support.h"
 #include "dbus/power/power_profiles_service.h"
-#include "dbus/session_bus.h"
-#include "dbus/session_bus_poll_source.h"
-#include "dbus/system_bus.h"
-#include "dbus/system_bus_poll_source.h"
-#include "dbus/tray/tray_service.h"
-#include "dbus/upower/upower_service.h"
 #include "debug/debug_service.h"
-#include "i18n/i18n.h"
-#include "i18n/i18n_service.h"
 #include "ipc/ipc_arg_parse.h"
 #include "launcher/app_provider.h"
 #include "launcher/dmenu_provider.h"
@@ -47,23 +27,11 @@
 #include "launcher/session_provider.h"
 #include "launcher/wallpaper_provider.h"
 #include "launcher/window_provider.h"
-#include "notification/notifications.h"
-#include "pipewire/pipewire_poll_source.h"
 #include "pipewire/pipewire_service.h"
 #include "pipewire/pipewire_spectrum.h"
-#include "pipewire/pipewire_spectrum_poll_source.h"
-#include "pipewire/sound_player.h"
-#include "render/animation/motion_service.h"
-#include "render/backend/render_backend.h"
-#include "render/core/texture_manager.h"
-#include "render/text/font_weight_catalog.h"
 #include "scripting/plugin_ipc.h"
-#include "scripting/plugin_manifest.h"
-#include "scripting/plugin_panel_shell.h"
-#include "scripting/plugin_registry.h"
 #include "scripting/plugin_runtime_context.h"
 #include "shell/clipboard/clipboard_panel.h"
-#include "shell/clipboard/clipboard_paste.h"
 #include "shell/control_center/control_center_panel.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "shell/kusanagi/media_popup.h"
@@ -77,37 +45,21 @@
 #include "shell/session/session_ipc.h"
 #include "shell/session/session_panel.h"
 #include "shell/setup_wizard/setup_wizard_panel.h"
-#include "shell/test/test_panel.h"
 #include "shell/tooltip/tooltip_manager.h"
 #include "shell/tray/tray_drawer_panel.h"
 #include "shell/wallpaper/panel/wallpaper_panel.h"
-#include "shell/wallpaper/wallpaper_paths.h"
-#include "system/brightness_poll_source.h"
 #include "system/brightness_service.h"
-#include "system/distro_info.h"
 #include "system/easyeffects_service.h"
 #include "system/keyboard_backlight_service.h"
-#include "system/system_monitor_service.h"
-#include "ui/app_icon_colorization.h"
-#include "ui/controls/input.h"
-#include "ui/dialogs/color_picker_dialog.h"
-#include "ui/dialogs/file_dialog.h"
-#include "ui/dialogs/glyph_picker_dialog.h"
-#include "ui/style.h"
-#include "util/file_utils.h"
+#include "system/process.h"
 #include "util/string_utils.h"
 
 #include <algorithm>
-#include <cmath>
-#include <csignal>
 #include <cstdint>
-#include <filesystem>
 #include <limits>
-#include <malloc.h>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <ranges>
-#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -227,7 +179,7 @@ void Application::initIpc() {
       activeIds.push_back(notification.id);
     }
     for (const uint32_t id : activeIds) {
-      (void)m_notificationManager.close(id, CloseReason::Dismissed);
+      m_notificationManager.close(id, CloseReason::Dismissed);
     }
     if (m_panelManager.isOpenPanel("control-center")) {
       m_panelManager.refresh();
@@ -389,7 +341,7 @@ void Application::initIpc() {
       }
     }
 
-    (void)m_notificationManager.addInternal(
+    m_notificationManager.addInternal(
         std::move(appName), std::move(summary), std::move(body), urgency, timeoutMs, std::move(icon), std::nullopt,
         std::move(category), std::move(desktopEntry)
     );
@@ -420,14 +372,14 @@ void Application::initIpc() {
   );
 
   m_ipcService.bind(kusanagi::cli::msg::dpmsOn, [this](const std::string&) -> std::string {
-    if (!m_compositorPlatform.setOutputPower(true)) {
+    if (!setOutputPower(true)) {
       return "error: failed to execute dpms-on command\n";
     }
     return "ok\n";
   });
 
   m_ipcService.bind(kusanagi::cli::msg::dpmsOff, [this](const std::string&) -> std::string {
-    if (!m_compositorPlatform.setOutputPower(false)) {
+    if (!setOutputPower(false)) {
       return "error: failed to execute dpms-off command\n";
     }
     return "ok\n";
@@ -487,7 +439,7 @@ void Application::initIpc() {
     return "ok\n";
   });
 
-  auto workspaceAlertStatus = [this]() {
+  auto workspaceAlertStatus = [this] {
     const auto tokens = m_workspaceAlertService.tokens();
     if (tokens.empty()) {
       return std::string{"(no workspace alerts)\n"};
@@ -507,7 +459,7 @@ void Application::initIpc() {
     // alerting the active workspace simply shows once the user leaves it and
     // auto-clears on return; on per-output compositors this also lets an
     // inactive duplicate alert even when the same workspace is active elsewhere.
-    (void)m_workspaceAlertService.add(workspace);
+    m_workspaceAlertService.add(workspace);
     m_bar.refresh();
     return "ok\n";
   });
@@ -520,7 +472,7 @@ void Application::initIpc() {
     if (!workspace.has_value()) {
       return "error: could not resolve workspace for window id '" + parts[0] + "'\n";
     }
-    (void)m_workspaceAlertService.add(*workspace);
+    m_workspaceAlertService.add(*workspace);
     m_bar.refresh();
     return "ok\n";
   });
@@ -529,7 +481,7 @@ void Application::initIpc() {
     if (workspace.empty()) {
       return "error: workspace-alert-clear requires <workspace>\n";
     }
-    (void)m_workspaceAlertService.clear(workspace);
+    m_workspaceAlertService.clear(workspace);
     m_bar.refresh();
     return "ok\n";
   });
@@ -571,6 +523,47 @@ void Application::initIpc() {
   m_osdOverlay.registerIpc(m_ipcService);
   m_screenshotCard.registerIpc(m_ipcService);
   KusanagiMediaPopup::instance().registerIpc(m_ipcService);
+  // Settings → Scripts reads this: every user module with its kind, and why one didn't load or is failing.
+  m_ipcService.bind(kusanagi::cli::msg::scriptsStatus, [](const std::string&) -> std::string {
+    auto& registry = scripting::PluginRegistry::instance();
+    // Scripts added or deleted (from Settings → Scripts, the CLI or a file manager) show up straight away: rescan
+    // when the set of module files differs from the last look.
+    {
+      static std::set<std::string> lastFiles;
+      static bool seen = false;
+      std::set<std::string> files;
+      std::error_code ec;
+      if (const std::string config = FileUtils::configDir(); !config.empty()) {
+        for (const auto& f : std::filesystem::directory_iterator(std::filesystem::path(config) / "modules", ec)) {
+          if (f.path().extension() == ".luau") files.insert(f.path().filename().string());
+        }
+      }
+      if (seen && files != lastFiles) registry.invalidate();
+      lastFiles = std::move(files);
+      seen = true;
+    }
+    registry.ensureScanned();
+    nlohmann::json out = nlohmann::json::array();
+    using K = scripting::PluginEntryKind;
+    const std::pair<K, const char*> kinds[] = {
+        {K::Widget, "widget"},   {K::Panel, "menu"},       {K::Service, "service"},  {K::DesktopWidget, "desktop"},
+        {K::LauncherProvider, "launcher"}, {K::Shortcut, "shortcut"}, {K::Layer, "layer"},
+    };
+    for (const auto& [kind, kindName] : kinds) {
+      for (const auto& e : registry.entriesOfKind(kind)) {
+        if (e.manifest == nullptr || !e.manifest->id.starts_with("user/")) continue;
+        const std::string path = e.sourcePath.string();
+        const auto& board = scripting::scriptErrorBoard();
+        const auto err = board.find(path);
+        out.push_back({{"name", e.manifest->id.substr(5)}, {"kind", kindName}, {"path", path},
+                       {"error", err != board.end() ? err->second : std::string()}});
+      }
+    }
+    for (const auto& m : registry.moduleErrors()) {
+      out.push_back({{"name", m.name}, {"kind", ""}, {"path", m.path}, {"error", m.message}});
+    }
+    return out.dump() + "\n";
+  });
   kusanagi::SettingsApp::instance().registerIpc(m_ipcService);
   kusanagi::SetupApp::instance().registerIpc(m_ipcService);
   m_ipcService.bind(kusanagi::cli::msg::trayMenu, [this](const std::string& args) -> std::string {
@@ -884,13 +877,14 @@ void Application::initIpc() {
   m_screenshotService.registerIpc(m_ipcService, m_configService);
   m_windowSwitcher.registerIpc(m_ipcService);
   for (const kusanagi::cli::Command& command : kusanagi::cli::kMsgCmd.subcommands) {
-    if (!m_ipcService.hasHandler(command.name))
+    if (!m_ipcService.hasHandler(command.name)) {
       kLog.debug("IPC schema command '{}' has no registered handler", command.name);
+    }
   }
 }
 
-bool Application::runShellCommand(const std::string& command) {
-  if (!process::runAsync(command)) {
+bool Application::runShellCommand(const std::string& command, const std::vector<process::EnvOverride>& env) {
+  if (!process::runAsync(command, env)) {
     kLog.warn("command failed to launch: {}", command);
     return false;
   }
@@ -898,12 +892,38 @@ bool Application::runShellCommand(const std::string& command) {
 }
 
 bool Application::runShellCommandBlocking(const std::string& command) {
-  const auto result = process::runSync(command);
+  // Bounded so a hung hook can't block logout, reboot, or shutdown forever.
+  const auto result = process::runSync(command, process::RunOptions{.timeout = std::chrono::seconds(30)});
   if (!result) {
     kLog.warn("command failed: {} exit_code={} stderr={}", command, result.exitCode, result.err);
     return false;
   }
   return true;
+}
+
+bool Application::setOutputPower(bool on) {
+  const auto generation = ++m_outputPowerRequestGeneration;
+  m_lockScreen.cancelOutputPowerOff();
+  m_compositorPlatform.setOutputPowerOffPending(!on);
+  if (on) {
+    m_lockScreen.markOutputsWoke();
+    PluginWidget::setScreensAsleep(false);
+    return m_compositorPlatform.setOutputPower(true);
+  }
+  const auto result = std::make_shared<std::optional<bool>>();
+  m_lockScreen.prepareForOutputPowerOff([this, generation, result](bool ready) {
+    if (generation != m_outputPowerRequestGeneration) {
+      return;
+    }
+    const bool success = ready && m_compositorPlatform.setOutputPower(false);
+    if (ready && !success) {
+      kLog.warn("failed to turn outputs off after preparing the lock frame");
+    }
+    m_compositorPlatform.setOutputPowerOffPending(false);
+    if (success) PluginWidget::setScreensAsleep(m_compositorPlatform.allOutputsOff());
+    *result = success;
+  });
+  return result->has_value() ? **result : true;
 }
 
 bool Application::runIdleAction(const IdleActionRequest& action) {
@@ -918,9 +938,9 @@ bool Application::runIdleAction(const IdleActionRequest& action) {
     }
     return m_sessionActionRunner.lock();
   case IdleActionKind::ScreenOff:
-    return m_compositorPlatform.setOutputPower(false);
+    return setOutputPower(false);
   case IdleActionKind::ScreenOn:
-    return m_compositorPlatform.setOutputPower(true);
+    return setOutputPower(true);
   case IdleActionKind::Suspend:
     return m_sessionActionRunner.requestSuspendDetached();
   case IdleActionKind::LockAndSuspend:

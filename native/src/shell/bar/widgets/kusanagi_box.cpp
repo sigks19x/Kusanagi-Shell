@@ -270,3 +270,25 @@ void KusanagiBox::apply(const json& eff, bool hovered, bool vertical, float x, f
     m_line->setFill(kusanagi_bar::color(line.contains("color") ? tok(line["color"]) : "accent", colorSpecFromRole(ColorRole::Primary)));
   }
 }
+
+bool KusanagiBox::opaqueBody(float& x, float& y, float& w, float& h, float& radius) const {
+  if (m_root == nullptr || m_body == nullptr || !m_root->visible() || !m_body->visible() || m_root->opacity() < 0.999F) {
+    return false;
+  }
+  const auto opaque = [](const Color& c) { return c.a >= 0.999F; };
+  if (m_style.fillMode == FillMode::Solid) {
+    if (!opaque(m_style.fill)) return false;
+  } else if (m_style.fillMode == FillMode::LinearGradient) {
+    for (const auto& stop : m_style.gradientStops) {
+      if (!opaque(stop.color)) return false;
+    }
+  } else {
+    return false;
+  }
+  x = m_last.x + m_body->x();
+  y = m_last.y + m_body->y();
+  w = m_body->width();
+  h = m_body->height();
+  radius = std::max({m_style.radius.tl, m_style.radius.tr, m_style.radius.br, m_style.radius.bl, 0.0F});
+  return w > 0.0F && h > 0.0F;
+}

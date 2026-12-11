@@ -3,4 +3,4 @@
 #include "shell/bar/widget_definition.h"
 #include "shell/bar/widgets/active_window_widget.h"
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<ActiveWindowWidget::Options>& activeWindowWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<ActiveWindowWidget::Options>& activeWindowWidgetDefinition();

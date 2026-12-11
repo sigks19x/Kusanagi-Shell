@@ -1,5 +1,7 @@
 #include "shell/bar/widgets/keyboard_layout_widget_definition.h"
 
+#include "shell/bar/glyph_value_definition.h"
+
 namespace {
 
   settings::WidgetSettingVisibility glyphShown() { return {"show_glyph", {"true"}}; }
@@ -11,6 +13,10 @@ namespace {
 const kusanagi::bar::WidgetDefinition<KeyboardLayoutWidget::Options>& keyboardLayoutWidgetDefinition() {
   using kusanagi::bar::field;
   using Options = KeyboardLayoutWidget::Options;
+  using kusanagi::bar::glyphPositionField;
+  using kusanagi::bar::peekDelayField;
+  using kusanagi::bar::peekField;
+  using kusanagi::bar::whenAllTrue;
 
   static const kusanagi::bar::WidgetDefinition<Options> definition{
       .type = "keyboard_layout",
@@ -59,6 +65,9 @@ const kusanagi::bar::WidgetDefinition<KeyboardLayoutWidget::Options>& keyboardLa
                           .visibleWhen = labelShown(),
                       },
               }),
+              glyphPositionField<Options>(whenAllTrue({"show_glyph", "show_label"})),
+              peekField<Options>(whenAllTrue({"show_glyph", "show_label"})),
+              peekDelayField<Options>(whenAllTrue({"show_glyph", "show_label"})),
           },
       .glyph = [](const Options& options) { return options.glyph; },
       .validateOptions = [](const Options& options) -> std::optional<std::string> {

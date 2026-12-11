@@ -3,11 +3,13 @@
 #include "config/config_service.h"
 #include "core/input/key_symbols.h"
 #include "core/input/keybind_matcher.h"
+#include "core/ui_phase.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "i18n/i18n.h"
 #include "scripting/plugin_api.h"
 #include "scripting/plugin_file_cache.h"
 #include "scripting/plugin_id.h"
+#include "shell/controls/markdown_view.h"
 #include "shell/settings/plugin_store_tile.h"
 #include "ui/builders.h"
 #include "ui/controls/button.h"
@@ -15,7 +17,6 @@
 #include "ui/controls/image.h"
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
-#include "ui/controls/markdown_view.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/controls/segmented.h"
 #include "ui/controls/virtual_grid_view.h"
@@ -28,8 +29,11 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace settings {
 
@@ -70,6 +74,74 @@ namespace settings {
               }).empty();
     }
 
+    int hexDigitValue(char ch) {
+      if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+      }
+      if (ch >= 'a' && ch <= 'f') {
+        return ch - 'a' + 10;
+      }
+      if (ch >= 'A' && ch <= 'F') {
+        return ch - 'A' + 10;
+      }
+      return -1;
+    }
+
+    // Maps a README image reference to a file in the plugin directory ("./assets/a%20b.png" ->
+    // "assets/a b.png"). URLs, root-absolute paths and paths leaving the plugin directory have no
+    // plugin file.
+    std::optional<std::string> readmeImageFile(std::string_view src) {
+      const std::size_t delimiter = src.find_first_of(":/?#");
+      if (src.empty() || src.front() == '/' || (delimiter != std::string_view::npos && src[delimiter] == ':')) {
+        return std::nullopt;
+      }
+      src = src.substr(0, src.find_first_of("?#"));
+
+      std::vector<std::string> parts;
+      std::string part;
+      const auto pushPart = [&] {
+        if (part == "..") {
+          if (parts.empty()) {
+            return false;
+          }
+          parts.pop_back();
+        } else if (!part.empty() && part != ".") {
+          parts.push_back(std::move(part));
+        }
+        part.clear();
+        return true;
+      };
+      for (std::size_t i = 0; i < src.size(); ++i) {
+        const char ch = src[i];
+        if (ch == '/') {
+          if (!pushPart()) {
+            return std::nullopt;
+          }
+          continue;
+        }
+        if (ch == '%' && i + 2 < src.size()) {
+          const int hi = hexDigitValue(src[i + 1]);
+          const int lo = hexDigitValue(src[i + 2]);
+          if (hi >= 0 && lo >= 0) {
+            part.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+            continue;
+          }
+        }
+        part.push_back(ch);
+      }
+      if (!pushPart() || parts.empty()) {
+        return std::nullopt;
+      }
+
+      std::string file = std::move(parts.front());
+      for (std::size_t i = 1; i < parts.size(); ++i) {
+        file += '/';
+        file += parts[i];
+      }
+      return file;
+    }
+
     class PluginStoreAdapter final : public VirtualGridAdapter {
     public:
       explicit PluginStoreAdapter(float scale) : m_scale(scale) {}
@@ -80,9 +152,8 @@ namespace settings {
       void setCallbacks(const PluginStoreCallbacks* callbacks) { m_callbacks = callbacks; }
       void setThumbnailPaths(const std::unordered_map<std::string, std::string>* paths) { m_thumbnailPaths = paths; }
       void setRenderer(Renderer* r) { m_renderer = r; }
-      void setTextureCache(AsyncTextureCache* c) { m_textureCache = c; }
 
-      [[nodiscard]] std::size_t itemCount() const override { return m_indices != nullptr ? m_indices->size() : 0; }
+      std::size_t itemCount() const override { return m_indices != nullptr ? m_indices->size() : 0; }
 
       [[nodiscard]] std::unique_ptr<Node> createTile() override { return std::make_unique<PluginStoreTile>(m_scale); }
 
@@ -101,7 +172,10 @@ namespace settings {
             thumbPath = it->second;
           }
         }
-        t->bind(storeEntry.entry, storeEntry.source, onDisk, selected, hovered, thumbPath, m_renderer, m_textureCache);
+        t->bind(
+            storeEntry.entry, storeEntry.source, onDisk, selected, hovered, thumbPath, m_renderer,
+            std::nullopt, false, storeEntry.listed
+        );
       }
 
       void onActivate(std::size_t index) override {
@@ -118,7 +192,6 @@ namespace settings {
       const PluginStoreCallbacks* m_callbacks = nullptr;
       const std::unordered_map<std::string, std::string>* m_thumbnailPaths = nullptr;
       Renderer* m_renderer = nullptr;
-      AsyncTextureCache* m_textureCache = nullptr;
     };
 
   } // namespace
@@ -127,8 +200,8 @@ namespace settings {
       std::vector<StoreCatalogEntry> catalog, ConfigService* config, PluginStoreCallbacks callbacks,
       scripting::PluginFileCache* fileCache, ScrollViewState* scrollState
   )
-      : m_catalog(std::move(catalog)), m_config(config), m_callbacks(std::move(callbacks)), m_fileCache(fileCache),
-        m_scrollState(scrollState) {
+      : m_catalog(std::move(catalog)), m_config(config),
+        m_callbacks(std::move(callbacks)), m_fileCache(fileCache), m_scrollState(scrollState) {
     if (m_config != nullptr) {
       if (const std::optional<std::string> sort = m_config->stateString("plugin_store", "sort")) {
         m_sortMode = sortModeFromState(*sort);
@@ -146,6 +219,7 @@ namespace settings {
     m_grid = nullptr;
     m_countLabel = nullptr;
     m_sortButton = nullptr;
+    m_detailMarkdown = nullptr;
   }
 
   void PluginStoreContent::requestRebuild() {
@@ -156,6 +230,8 @@ namespace settings {
   }
 
   void PluginStoreContent::setOnRebuildNeeded(std::function<void()> cb) { m_onRebuildNeeded = std::move(cb); }
+
+  void PluginStoreContent::setOnLayoutNeeded(std::function<void()> cb) { m_onLayoutNeeded = std::move(cb); }
 
   bool PluginStoreContent::isDetailView() const noexcept { return m_detailIndex.has_value(); }
 
@@ -190,7 +266,7 @@ namespace settings {
     }
     m_sortMode = mode;
     if (m_config != nullptr) {
-      (void)m_config->setStateString("plugin_store", "sort", std::string(sortModeStateValue(mode)));
+      m_config->setStateString("plugin_store", "sort", sortModeStateValue(mode));
     }
 
     syncSortButtonGlyph();
@@ -213,6 +289,9 @@ namespace settings {
     }
     if (value == "added_at_desc") {
       return SortMode::AddedAtDesc;
+    }
+    if (value == "name_asc") {
+      return SortMode::NameAsc;
     }
     return SortMode::NameAsc;
   }
@@ -275,9 +354,10 @@ namespace settings {
     if (m_sortButton == nullptr) {
       return;
     }
-    m_sortButton->setGlyph(sortModeGlyph(m_sortMode));
+    const auto displayedMode = m_sortMode;
+    m_sortButton->setGlyph(sortModeGlyph(displayedMode));
     // Retargets a tooltip already on screen: setTooltip notifies TooltipManager.
-    m_sortButton->setTooltip(i18n::tr(sortModeTooltipKey(m_sortMode)));
+    m_sortButton->setTooltip(i18n::tr(sortModeTooltipKey(displayedMode)));
   }
 
   std::optional<std::string> PluginStoreContent::detailSourceUrl() const {
@@ -301,7 +381,11 @@ namespace settings {
       return;
     }
     for (const auto& entry : m_catalog) {
-      std::string path = m_fileCache->resolve(entry.entry.id, entry.sourceConfig, "thumbnail.webp");
+      if (!entry.listed) {
+        continue;
+      }
+      std::string path =
+          m_fileCache->resolve(entry.entry.id, entry.sourceConfig, entry.entry.resolvedRevision, "thumbnail.webp");
       if (!path.empty()) {
         m_thumbnailPaths[entry.entry.id] = path;
       }
@@ -370,6 +454,9 @@ namespace settings {
     m_filteredIndices.clear();
     for (std::size_t i = 0; i < m_catalog.size(); ++i) {
       const auto& e = m_catalog[i];
+      if (!e.listed) {
+        continue;
+      }
       if (!m_selectedSource.empty() && e.source != m_selectedSource) {
         continue;
       }
@@ -387,17 +474,25 @@ namespace settings {
     sortEntries();
   }
 
-  void PluginStoreContent::populateBody(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache) {
+  void PluginStoreContent::populateBody(Flex& body, Renderer& renderer) {
+    m_detailMarkdown = nullptr;
+    const auto detailKey = isDetailView() && *m_detailIndex < m_filteredIndices.size()
+        ? std::optional<std::string>(m_catalog[m_filteredIndices[*m_detailIndex]].key())
+        : std::nullopt;
+    applyFilter();
+    if (detailKey.has_value()) {
+      m_detailIndex = indexOfPluginKey(*detailKey);
+    }
     if (m_detailIndex.has_value()) {
-      buildDetailView(body, renderer, textureCache);
+      buildDetailView(body, renderer);
     } else {
-      buildGridView(body, renderer, textureCache);
+      buildGridView(body, renderer);
     }
   }
 
-  void PluginStoreContent::buildGridView(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache) {
+  void PluginStoreContent::buildGridView(Flex& body, Renderer& renderer) {
+    uiAssertNotRendering("PluginStoreContent::buildGridView");
     m_renderer = &renderer;
-    m_textureCache = textureCache;
     const float scale = m_callbacks.scale;
 
     body.addChild(
@@ -480,7 +575,7 @@ namespace settings {
               .glyphSize = Style::fontSizeCaption * scale,
               .contentAlign = ButtonContentAlign::Start,
               .variant = ButtonVariant::Ghost,
-              .onClick = [this]() {
+              .onClick = [this] {
                 m_tagFiltersCollapsed = !m_tagFiltersCollapsed;
                 requestRebuild();
               },
@@ -496,8 +591,9 @@ namespace settings {
               .text = allTags[i],
               .fontSize = Style::fontSizeCaption * scale,
               .variant = selected ? ButtonVariant::Primary : ButtonVariant::Default,
-              .radius = Style::scaledRadiusMd(scale),
-              .onClick = [this, tag = std::move(tag)]() {
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+              .onClick = [this, tag = std::move(tag)] {
                 m_selectedTag = tag;
                 applyFilter();
                 requestRebuild();
@@ -531,11 +627,13 @@ namespace settings {
             .minWidth = Style::controlHeight * scale,
             .minHeight = Style::controlHeight * scale,
             .padding = Style::spaceXs * scale,
-            .radius = Style::scaledRadiusMd(scale),
-            .onClick = [this]() { cycleSortMode(); },
+            .styleRadius = Style::radiusMd,
+            .styleRadiusScale = scale,
+            .onClick = [this] { cycleSortMode(); },
         })
     );
 
+    syncSortButtonGlyph();
     body.addChild(std::move(toolbar));
 
     if (!m_tagFiltersCollapsed) {
@@ -562,7 +660,6 @@ namespace settings {
     adapterPtr->setCallbacks(&m_callbacks);
     adapterPtr->setThumbnailPaths(&m_thumbnailPaths);
     adapterPtr->setRenderer(&renderer);
-    adapterPtr->setTextureCache(textureCache);
     m_adapter = std::move(adapter);
 
     auto grid = ui::virtualGridView({
@@ -579,8 +676,8 @@ namespace settings {
         .flexGrow = 1.0F,
         .onSelectionChanged =
             [this](std::optional<std::size_t> index) {
-              m_selectedPluginId = index.has_value() && *index < m_filteredIndices.size()
-                  ? std::optional{m_catalog[m_filteredIndices[*index]].entry.id}
+              m_selectedPluginKey = index.has_value() && *index < m_filteredIndices.size()
+                  ? std::optional{m_catalog[m_filteredIndices[*index]].key()}
                   : std::nullopt;
             },
         .configure = [](VirtualGridView& view) { view.setFillWidth(true); },
@@ -588,7 +685,7 @@ namespace settings {
     // The sheet hosts the store without an outer ScrollView, so the grid's own scroll fills the
     // available height and scrolls the catalog. No minimum height: a floor would overflow the
     // sheet bottom (and clip nothing) when the dialog is shorter than the floor.
-    if (const auto index = indexOfPluginId(m_selectedPluginId.value_or("")); index.has_value()) {
+    if (const auto index = indexOfPluginKey(m_selectedPluginKey.value_or("")); index.has_value()) {
       m_grid->setSelectedIndex(index);
     }
     body.addChild(std::move(grid));
@@ -604,7 +701,8 @@ namespace settings {
     }
   }
 
-  void PluginStoreContent::buildDetailView(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache) {
+  void PluginStoreContent::buildDetailView(Flex& body, Renderer& renderer) {
+    uiAssertNotRendering("PluginStoreContent::buildDetailView");
     if (!m_detailIndex.has_value() || *m_detailIndex >= m_filteredIndices.size()) {
       return;
     }
@@ -632,7 +730,7 @@ namespace settings {
     dc->setAlign(FlexAlign::Stretch);
     dc->setGap(Style::spaceMd * scale);
 
-    auto header = ui::row({.align = FlexAlign::Stretch, .gap = Style::spaceMd * scale, .fillWidth = true});
+    auto header = ui::row({.align = FlexAlign::End, .gap = Style::spaceMd * scale, .fillWidth = true});
 
     auto pill = [&](const std::string& text, ColorRole fg, ColorRole bg, float bgAlpha, float maxWidth = 0.0F) {
       Label* label = nullptr;
@@ -640,7 +738,8 @@ namespace settings {
           {.align = FlexAlign::Center,
            .paddingH = Style::spaceXs * scale,
            .fill = colorSpecFromRole(bg, bgAlpha),
-           .radius = Style::scaledRadiusSm(scale)},
+           .styleRadius = Style::radiusSm,
+           .styleRadiusScale = scale},
           ui::label({
               .out = &label,
               .text = text,
@@ -659,19 +758,29 @@ namespace settings {
     };
 
     // Left side: plugin thumbnail (Contain-fit so it shows uncropped), or glyph fallback.
+    float thumbnailHeight = 80.0F * scale;
     auto thumbIt = m_thumbnailPaths.find(entry.id);
     if (thumbIt != m_thumbnailPaths.end() && !thumbIt->second.empty()) {
+      const float thumbnailWidth = 320.0F * scale;
+      thumbnailHeight = 200.0F * scale;
       auto img = ui::image({
           .fit = ImageFit::Contain,
-          .radius = Style::scaledRadiusMd(scale),
-          .width = 320.0F * scale,
-          .height = 200.0F * scale,
+          .styleRadius = Style::radiusMd,
+          .styleRadiusScale = scale,
+          .width = thumbnailWidth,
+          .height = thumbnailHeight,
       });
       const int thumbTargetSize = static_cast<int>(std::ceil(320.0F * scale));
-      if (textureCache != nullptr) {
-        img->setSourceFileAsync(renderer, *textureCache, thumbIt->second, thumbTargetSize, true);
-      } else {
-        img->setSourceFile(renderer, thumbIt->second, thumbTargetSize, true);
+      // Rebuild once the thumbnail lands so the header sizes itself from its aspect ratio.
+      img->setAsyncReadyCallback([this, image = img.get()] {
+        if (image->loadState() == ImageLoadState::Ready && m_onRebuildNeeded) {
+          m_onRebuildNeeded();
+        }
+      });
+      img->setSourceFile(renderer, thumbIt->second, {.targetSize = thumbTargetSize, .mipmap = true});
+      if (img->hasImage()) {
+        thumbnailHeight = std::min(thumbnailHeight, thumbnailWidth / img->aspectRatio());
+        img->setSize(thumbnailWidth, thumbnailHeight);
       }
       header->addChild(std::move(img));
     } else {
@@ -689,7 +798,11 @@ namespace settings {
     // Right side: plugin info (name, author, tags, version/license/badges, description, action),
     // left-aligned and filling the space next to the thumbnail.
     auto info = ui::column(
-        {.align = FlexAlign::Start, .gap = Style::spaceXs * scale, .paddingV = Style::spaceSm * scale, .flexGrow = 1.0F}
+        {.align = FlexAlign::Start,
+         .gap = Style::spaceXs * scale,
+         .minHeight = thumbnailHeight,
+         .flexGrow = 1.0F,
+         .configure = [scale](Flex& column) { column.setPadding(Style::spaceSm * scale, 0.0F, 0.0F, 0.0F); }}
     );
     auto title = ui::row({.align = FlexAlign::Center, .wrap = true, .gap = Style::spaceXs * scale, .fillWidth = true});
     title->addChild(
@@ -703,7 +816,7 @@ namespace settings {
         })
     );
     for (const auto& tag : entry.tags) {
-      title->addChild(pill(tag, ColorRole::OnSurfaceVariant, ColorRole::SurfaceVariant, 1.0F, kTagBadgeMaxWidth));
+      title->addChild(pill(tag, ColorRole::OnSurfaceVariant, ColorRole::SurfaceContainer, 1.0F, kTagBadgeMaxWidth));
     }
     info->addChild(std::move(title));
     auto meta = ui::row({.align = FlexAlign::Center, .wrap = true, .gap = Style::spaceXs * scale, .fillWidth = true});
@@ -747,7 +860,7 @@ namespace settings {
       ));
     } else if (storeEntry.source == "community") {
       addMetaItem(pill(
-          i18n::tr("settings.badges.community"), ColorRole::Secondary, ColorRole::Secondary, 0.15F, kSourceBadgeMaxWidth
+          i18n::tr("settings.badges.community"), ColorRole::Tertiary, ColorRole::Tertiary, 0.15F, kSourceBadgeMaxWidth
       ));
     } else {
       addMetaItem(pill(storeEntry.source, ColorRole::Tertiary, ColorRole::Tertiary, 0.15F, kSourceBadgeMaxWidth));
@@ -802,16 +915,25 @@ namespace settings {
     }
 
     info->addChild(ui::spacer());
+    auto installActions = ui::row({.align = FlexAlign::Center, .wrap = true, .gap = Style::spaceSm * scale});
 
-    if (enabling) {
-      info->addChild(
+    if (!storeEntry.listed) {
+      installActions->addChild(
+          ui::label({
+              .text = i18n::tr("settings.plugins.store.not-listed"),
+              .fontSize = Style::fontSizeCaption * scale,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          })
+      );
+    } else if (enabling) {
+      installActions->addChild(
           ui::spinner({
               .spinnerSize = Style::controlHeightSm * scale * 0.7F,
               .spinning = true,
           })
       );
     } else if (!entry.compatible) {
-      info->addChild(
+      installActions->addChild(
           ui::button({
               .text = i18n::tr("settings.plugins.store.incompatible"),
               .fontSize = Style::fontSizeCaption * scale,
@@ -820,12 +942,12 @@ namespace settings {
           })
       );
     } else if (!onDisk) {
-      info->addChild(
+      installActions->addChild(
           ui::button({
               .text = i18n::tr("settings.plugins.store.add"),
               .fontSize = Style::fontSizeCaption * scale,
               .variant = ButtonVariant::Primary,
-              .onClick = [this, id = entry.id]() {
+              .onClick = [this, id = entry.id] {
                 if (m_callbacks.setEnabled) {
                   m_callbacks.setEnabled(id, true);
                 }
@@ -833,7 +955,7 @@ namespace settings {
           })
       );
     } else {
-      info->addChild(
+      installActions->addChild(
           ui::row(
               {.align = FlexAlign::Center, .gap = Style::spaceXs * scale},
               ui::glyph({
@@ -849,10 +971,10 @@ namespace settings {
           )
       );
     }
+
+    info->addChild(std::move(installActions));
     header->addChild(std::move(info));
-
     dc->addChild(std::move(header));
-
     dc->addChild(ui::separator({.spacing = Style::spaceSm * scale}));
 
     if (m_detailReadmeLoading) {
@@ -864,7 +986,27 @@ namespace settings {
       );
     } else if (!m_detailReadme.empty()) {
       auto md = std::make_unique<MarkdownView>();
+      if (m_fileCache != nullptr) {
+        md->setImageSource({
+            .renderer = &renderer,
+            .resolve = [this, id = entry.id, revision = entry.resolvedRevision,
+                        source = storeEntry.sourceConfig](const std::string& src) -> std::optional<std::string> {
+              const auto file = readmeImageFile(src);
+              if (!file.has_value()) {
+                return std::nullopt;
+              }
+              return m_fileCache->resolve(id, source, revision, *file);
+            },
+            .onLayoutNeeded =
+                [this] {
+                  if (m_onLayoutNeeded) {
+                    m_onLayoutNeeded();
+                  }
+                },
+        });
+      }
       md->setMarkdown(m_detailReadme, scale);
+      m_detailMarkdown = md.get();
       dc->addChild(std::move(md));
     } else {
       dc->addChild(
@@ -884,14 +1026,16 @@ namespace settings {
       return;
     }
     m_detailIndex = filteredIndex;
-    m_selectedPluginId = m_catalog[m_filteredIndices[filteredIndex]].entry.id;
+    m_selectedPluginKey = m_catalog[m_filteredIndices[filteredIndex]].key();
     m_detailReadme.clear();
     m_detailReadmeLoading = false;
 
     const auto& storeEntry = m_catalog[m_filteredIndices[filteredIndex]];
-    if (m_fileCache != nullptr) {
+    if (storeEntry.listed && m_fileCache != nullptr) {
       m_detailReadmeLoading = true;
-      std::string path = m_fileCache->resolve(storeEntry.entry.id, storeEntry.sourceConfig, "README.md");
+      std::string path = m_fileCache->resolve(
+          storeEntry.entry.id, storeEntry.sourceConfig, storeEntry.entry.resolvedRevision, "README.md"
+      );
       if (!path.empty()) {
         std::ifstream f(path);
         if (f.is_open()) {
@@ -913,7 +1057,7 @@ namespace settings {
 
   void PluginStoreContent::selectIndex(std::size_t index) {
     if (m_filteredIndices.empty()) {
-      m_selectedPluginId.reset();
+      m_selectedPluginKey.reset();
       if (m_grid != nullptr) {
         m_grid->setSelectedIndex(std::nullopt);
       }
@@ -923,14 +1067,14 @@ namespace settings {
     if (m_grid != nullptr) {
       m_grid->setSelectedIndex(index);
     }
-    m_selectedPluginId = m_catalog[m_filteredIndices[index]].entry.id;
+    m_selectedPluginKey = m_catalog[m_filteredIndices[index]].key();
   }
 
-  std::optional<std::size_t> PluginStoreContent::indexOfPluginId(std::string_view id) const {
-    if (id.empty()) {
+  std::optional<std::size_t> PluginStoreContent::indexOfPluginKey(std::string_view key) const {
+    if (key.empty()) {
       return std::nullopt;
     }
-    const auto it = std::ranges::find_if(m_filteredIndices, [&](std::size_t i) { return m_catalog[i].entry.id == id; });
+    const auto it = std::ranges::find_if(m_filteredIndices, [&](std::size_t i) { return m_catalog[i].key() == key; });
     if (it == m_filteredIndices.end()) {
       return std::nullopt;
     }
@@ -942,14 +1086,14 @@ namespace settings {
       return;
     }
     m_grid->notifyDataChanged();
-    m_grid->setSelectedIndex(indexOfPluginId(m_selectedPluginId.value_or("")));
+    m_grid->setSelectedIndex(indexOfPluginKey(m_selectedPluginKey.value_or("")));
   }
 
   void PluginStoreContent::moveSelection(int delta) {
     if (m_filteredIndices.empty()) {
       return;
     }
-    const auto index = indexOfPluginId(m_selectedPluginId.value_or(""));
+    const auto index = indexOfPluginKey(m_selectedPluginKey.value_or(""));
     if (!index.has_value()) {
       selectIndex(delta >= 0 ? 0 : m_filteredIndices.size() - 1);
       return;
@@ -963,7 +1107,7 @@ namespace settings {
     if (m_filteredIndices.empty()) {
       return false;
     }
-    std::optional<std::size_t> index = indexOfPluginId(m_selectedPluginId.value_or(""));
+    std::optional<std::size_t> index = indexOfPluginKey(m_selectedPluginKey.value_or(""));
     if (!index.has_value()) {
       selectIndex(0);
       index = 0;
@@ -978,7 +1122,7 @@ namespace settings {
     }
     const auto& storeEntry = m_catalog[m_filteredIndices[*m_detailIndex]];
     const auto& entry = storeEntry.entry;
-    if (!entry.compatible || (m_callbacks.isInstalled && m_callbacks.isInstalled(entry.id))) {
+    if (!storeEntry.listed || !entry.compatible || (m_callbacks.isInstalled && m_callbacks.isInstalled(entry.id))) {
       return false;
     }
     if (m_callbacks.isEnabling && m_callbacks.isEnabling(entry.id)) {
@@ -1066,6 +1210,13 @@ namespace settings {
         m_detailReadmeLoading = false;
         requestRebuild();
       }
+    }
+
+    // Any other file of the open plugin may be a README image that was still being fetched.
+    if (m_detailMarkdown != nullptr
+        && isDetailView()
+        && m_catalog[m_filteredIndices[*m_detailIndex]].entry.id == pluginId) {
+      m_detailMarkdown->refreshPendingImages();
     }
   }
 

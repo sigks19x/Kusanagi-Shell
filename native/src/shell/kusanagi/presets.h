@@ -47,15 +47,33 @@ namespace kusanagi::presets {
   // Looks are shared as ~/kusanagi-looks/<slug>.kusanagi files or as pasted text.
   [[nodiscard]] std::string looksDir();
   [[nodiscard]] std::string slug(std::string_view name);
-  [[nodiscard]] nlohmann::ordered_json lookDoc(const std::string& name);
+  // What goes in a shared look besides the look itself: the scripts its bars use (and the menus those
+  // open), and the current wallpaper. The wallpaper never goes to the clipboard.
+  struct ExportExtras {
+    bool scripts = true;
+    bool wallpaper = false;
+  };
+  [[nodiscard]] nlohmann::ordered_json lookDoc(const std::string& name, ExportExtras extras = {});
   // Writes the look to a file, or to the clipboard. Returns the path, "clipboard", or "" on failure.
-  std::string exportLook(std::string name, bool toClipboard);
+  std::string exportLook(std::string name, bool toClipboard, ExportExtras extras = {});
+  // Scripts (~/.config/kusanagi/modules) a look's bars use, with the menus they open, by name.
+  [[nodiscard]] std::vector<std::string> scriptsUsedBy(const nlohmann::json& look);
+  // The wallpaper a look file would carry, or "" when there is none.
+  [[nodiscard]] std::string currentWallpaperPath();
 
   struct ReadResult {
     nlohmann::json look;               // null on error
     std::vector<std::string> commands; // what it would run
     std::string error;                 // "" when it's a look
+    // Scripts it brings (name → source) and its wallpaper (file name + bytes), when it has them.
+    std::vector<std::pair<std::string, std::string>> scripts;
+    std::string wallpaperName;
+    std::string wallpaperBytes;
   };
+  // Writes a read look's scripts into the modules folder (a different existing one is kept as
+  // <name>.luau.bak) and its wallpaper into ~/.local/share/kusanagi/wallpapers. Returns the wallpaper's path,
+  // or "" when it brought none or `wallpaper` is false.
+  std::string installExtras(const ReadResult& r, bool scripts, bool wallpaper);
   [[nodiscard]] ReadResult readLook(std::string_view text);
   [[nodiscard]] ReadResult readLookFile(std::string_view path);
   // What a look would run on this machine: custom modules' commands and actions that aren't built in.

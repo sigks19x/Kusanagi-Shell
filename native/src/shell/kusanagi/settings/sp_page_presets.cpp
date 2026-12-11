@@ -3,11 +3,12 @@
 // The presets themselves live in shell/kusanagi/presets.h.
 
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "core/timer_manager.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/render_styles.h"
 #include "render/core/renderer.h"
+#include "shell/kusanagi/kusanagi_ipc.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "shell/kusanagi/presets.h"
 #include "shell/kusanagi/settings/bar_preview.h"
@@ -22,6 +23,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <memory>
 #include <sstream>
 
@@ -272,7 +276,17 @@ namespace kusanagi::sp {
       int pendingGen = 0;
       std::string error;
       std::vector<std::string> found; // .kusanagi files in ~/kusanagi-looks and ~/Downloads.
+      bool useWallpaper = true;       // Importing: take the look's wallpaper too.
     };
+
+    // Export choices, kept across reopening the page.
+    presets::ExportExtras& exportExtras() {
+      static presets::ExportExtras e;
+      return e;
+    }
+
+    // Applies an imported look with or without its scripts, and its wallpaper when wanted.
+    void applyImported(const presets::ReadResult& r, bool withScripts, bool withWallpaper);
 
     // Kept outside the page so it survives reopening it.
     std::string& lastExport() {
@@ -285,6 +299,19 @@ namespace kusanagi::sp {
       flush();
       presets::apply(p);
       refresh();
+    }
+
+    void applyImported(const presets::ReadResult& r, bool withScripts, bool withWallpaper) {
+      const std::string wp = presets::installExtras(r, withScripts, withWallpaper);
+      presets::keep(r.look);
+      applyPreset(r.look);
+      if (!wp.empty()) {
+        // The shell's own wallpaper (and the colours, when they follow it), and the file the CLI reads.
+        (void)ipc("wallpaper-set " + wp);
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const std::string conf = xdg != nullptr && *xdg != '\0' ? std::string(xdg) : expandHome("~/.config");
+        std::ofstream(conf + "/kusanagi/wallpaper") << wp << "\n";
+      }
     }
 
 
@@ -501,6 +528,33 @@ namespace kusanagi::sp {
           m_col->add<Gap>(0.0F); // Keeps the column's spacing the same as with a preview.
         }
         const bool cmds = !p.commands.empty();
+        const bool scripts = !p.scripts.empty();
+        if (scripts) {
+          auto* c = m_col->add<Column>(4.0F);
+          c->add<Text>("⚠ It brings " + std::to_string(p.scripts.size()) + (p.scripts.size() == 1 ? " script" : " scripts")
+                           + " — code that runs on your machine. Only take them if you trust where the look came from:",
+                       TextOpts{.px = 11.0F, .bold = true, .color = danger(), .wrap = true});
+          for (const auto& [n, src] : p.scripts) {
+            std::string about;
+            std::istringstream lines(src);
+            for (std::string l; std::getline(lines, l);) {
+              if (l.starts_with("--!") || l.empty()) continue;
+              if (l.starts_with("--")) about = l.substr(l.find_first_not_of("- "));
+              break;
+            }
+            const int lineCount = static_cast<int>(std::count(src.begin(), src.end(), '\n')) + 1;
+            c->add<Text>("  " + n + ".luau  ·  " + std::to_string(lineCount) + " lines" + (about.empty() ? "" : "  ·  " + about),
+                         TextOpts{.px = 11.0F, .elide = true});
+          }
+        }
+        if (!p.wallpaperBytes.empty()) {
+          std::weak_ptr<Share> weakShare = m_share;
+          m_col->add<Row>("Use its wallpaper", p.wallpaperName + "  ·  " + std::to_string(p.wallpaperBytes.size() / 1024) + " KB",
+                          std::make_unique<Switch>(Binding{
+                              .get = [weakShare]() -> json { auto s = weakShare.lock(); return s && s->useWallpaper; },
+                              .set = [weakShare](const json& v) { if (auto s = weakShare.lock()) { s->useWallpaper = truthy(v); refresh(); } },
+                          }));
+        }
         if (cmds) {
           auto* c = m_col->add<Column>(4.0F);
           c->add<Text>("⚠ This look runs commands on your machine (bar modules / clicks). Only apply it if you trust where it came from:",
@@ -524,20 +578,20 @@ namespace kusanagi::sp {
             });
           };
         };
-        flow->add<Chip>(cmds ? "Apply with its commands" : "Apply", 0xf012c)
+        const bool risky = cmds || scripts;
+        const std::string withWhat = cmds && scripts ? "its commands and scripts" : cmds ? "its commands" : "its scripts";
+        flow->add<Chip>(risky ? "Apply with " + withWhat : "Apply", 0xf012c)
             ->onWhen([]() { return true; })
-            ->onClick(later([](Share& s) {
-              presets::keep(s.pending->look);
-              applyPreset(s.pending->look);
-            }));
-        if (cmds) {
-          flow->add<Chip>("Apply without its commands", 0xf0a7a)->onClick(later([](Share& s) {
-            const json l = presets::withoutCommands(s.pending->look);
-            presets::keep(l);
-            applyPreset(l);
+            ->onClick(later([](Share& s) { applyImported(*s.pending, true, s.useWallpaper); }));
+        if (risky) {
+          flow->add<Chip>("Apply without " + withWhat, 0xf0a7a)->onClick(later([](Share& s) {
+            presets::ReadResult safe = *s.pending;
+            safe.look = presets::withoutCommands(s.pending->look);
+            safe.scripts.clear();
+            applyImported(safe, false, s.useWallpaper);
           }));
         }
-        flow->add<Chip>(cmds ? "Just save it (commands included)" : "Just save it to my looks", 0xf0415)
+        flow->add<Chip>(risky ? "Just save it (" + withWhat + " not installed)" : "Just save it to my looks", 0xf0415)
             ->onClick(later([](Share& s) { presets::keep(s.pending->look); }));
         flow->add<Chip>("Cancel", 0xf0156)->onClick(later([](Share&) {}));
         requestLayout();
@@ -595,16 +649,33 @@ namespace kusanagi::sp {
     scan(share);
     {
       auto* g = page.add<Group>("Share a look",
-                                "A look is one small file: bars, styles, colours, motion, font, panel, lock and power menu — not your "
-                                "wallpaper or pinned apps.",
+                                "Your whole setup in one file: bars, styles, colours, motion, font, panel, lock and power menu — "
+                                "and, if you like, the scripts your bar runs and your wallpaper.",
                                 0xf0497);
       g->add<Text>("Export what you have now", TextOpts{.px = 11.0F, .bold = true, .color = dim()});
+      g->add<Row>("Include my scripts", "the scripts your bars use, and the menus they open",
+                  std::make_unique<Switch>(Binding{.get = []() -> json { return exportExtras().scripts; },
+                                                   .set = [](const json& v) { exportExtras().scripts = truthy(v); refresh(); }}))
+          ->bindHint([]() -> std::string {
+            const auto used = presets::scriptsUsedBy(presets::snapshot("x"));
+            if (used.empty()) return "your bars don't use any scripts right now";
+            std::string s;
+            for (const auto& n : used) s += (s.empty() ? "" : ", ") + n;
+            return s;
+          });
+      g->add<Row>("Include my wallpaper", "makes the file bigger; never copied as text",
+                  std::make_unique<Switch>(Binding{.get = []() -> json { return exportExtras().wallpaper; },
+                                                   .set = [](const json& v) { exportExtras().wallpaper = truthy(v); refresh(); }}))
+          ->bindHint([]() -> std::string {
+            const std::string wp = presets::currentWallpaperPath();
+            return wp.empty() ? "no wallpaper file found" : std::filesystem::path(wp).filename().string() + " — makes the file bigger; never copied as text";
+          });
       auto* row = g->add<HRow>(8.0F);
       auto* exportName = row->add<Field>(std::nullopt, FieldOpts{.width = 220.0F, .placeholder = "Name it"});
       auto rescan = std::make_shared<Timer>();
       row->add<Chip>("Save file", 0xf0193)->onClick([exportName, share, rescan]() {
         flush();
-        const std::string path = presets::exportLook(exportName->text(), false);
+        const std::string path = presets::exportLook(exportName->text(), false, exportExtras());
         if (!path.empty()) lastExport() = path;
         std::weak_ptr<Share> weak = share;
         rescan->start(std::chrono::milliseconds(600), [weak]() {
@@ -614,7 +685,7 @@ namespace kusanagi::sp {
       });
       row->add<Chip>("Copy as text", 0xf018f)->onClick([exportName]() {
         flush();
-        lastExport() = presets::exportLook(exportName->text(), true);
+        lastExport() = presets::exportLook(exportName->text(), true, exportExtras());
         refresh();
       });
       auto* done = g->add<HRow>(8.0F);

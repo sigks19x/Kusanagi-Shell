@@ -12,6 +12,7 @@
 #include "shell/notification/kusanagi_styled_text.h"
 #include "system/icon_resolver.h"
 #include "ui/builders.h"
+#include "ui/controls/image.h"
 #include "ui/palette.h"
 #include "util/string_utils.h"
 
@@ -107,7 +108,7 @@ namespace kusanagi {
     };
 
     LineMetrics lineMetrics(Renderer& renderer, float size, FontWeight weight) {
-      const auto fm = renderer.measureFont(size, weight, font());
+      const auto fm = renderer.measureFont(size, TextFont{.weight = weight, .family = std::string(font())});
       const float ascent = std::round(-fm.top);
       return {ascent, ascent + std::round(fm.bottom), std::ceil(-fm.top) + std::ceil(fm.bottom)};
     }
@@ -140,7 +141,7 @@ namespace kusanagi {
       label->setUseMarkup(true);
       if (maxWidth > 0.0F) label->setMaxWidth(maxWidth);
       label->measure(renderer);
-      const auto m = renderer.measureText(markup, size, weight, maxWidth, lines, TextAlign::Start, font(), TextEllipsize::End, true);
+      const auto m = renderer.measureText(markup, size, TextFont{.weight = weight, .family = std::string(font())}, maxWidth, lines, TextAlign::Start, TextEllipsize::End, true);
       label->setPosition(x, top + q.ascent - label->baselineOffset());
       return {std::move(label), static_cast<float>(std::max(1, m.lineCount)) * q.height};
     }
@@ -190,9 +191,7 @@ namespace kusanagi {
         label->setUseMarkup(true);
         if (maxWidth > 0.0F) label->setMaxWidth(maxWidth);
         label->measure(renderer);
-        const auto m = renderer.measureText(
-            p.markup, size, FontWeight::Normal, maxWidth, left, TextAlign::Start, font(), TextEllipsize::End, true
-        );
+        const auto m = renderer.measureText(p.markup, size, TextFont{.weight = FontWeight::Normal, .family = std::string(font())}, maxWidth, left, TextAlign::Start, TextEllipsize::End, true);
         const int count = std::max(1, m.lineCount);
         if (!p.scaled) {
           label->setPosition(0.0F, y + q.ascent - label->baselineOffset());
@@ -416,7 +415,7 @@ namespace kusanagi {
     const bool picture = m_data.image != nullptr || !m_data.imagePath.empty();
     if (!m_data.appIconPath.empty()) {
       auto img = ui::image({.fit = ImageFit::Contain, .width = 20.0F, .height = 20.0F});
-      if (img->setSourceFile(renderer, m_data.appIconPath, 40)) {
+      if (img->setSourceFile(renderer, m_data.appIconPath, {.targetSize = 40})) {
         img->setPosition(x, std::round((h - 20.0F) / 2.0F));
         m_surface->addChild(std::move(img));
         x += 20.0F + 10.0F;
@@ -439,7 +438,7 @@ namespace kusanagi {
                 d.channels == 3 ? PixmapFormat::RGB : PixmapFormat::RGBA, true
             );
       } else {
-        ok = img->setSourceFile(renderer, m_data.imagePath, 40);
+        ok = img->setSourceFile(renderer, m_data.imagePath, {.targetSize = 40});
       }
       if (ok) {
         img->setPosition(x, std::round((h - 20.0F) / 2.0F));
@@ -501,7 +500,7 @@ namespace kusanagi {
                 d.channels == 3 ? PixmapFormat::RGB : PixmapFormat::RGBA, true
             );
       } else {
-        ok = img->setSourceFile(renderer, m_data.imagePath, 96);
+        ok = img->setSourceFile(renderer, m_data.imagePath, {.targetSize = 96});
       }
       if (ok) {
         auto frame = ui::box({
@@ -530,7 +529,7 @@ namespace kusanagi {
       float x = colX;
       if (!m_data.appIconPath.empty()) {
         auto icon = ui::image({.fit = ImageFit::Contain, .width = 14.0F, .height = 14.0F});
-        if (icon->setSourceFile(renderer, m_data.appIconPath, 28)) {
+        if (icon->setSourceFile(renderer, m_data.appIconPath, {.targetSize = 28})) {
           icon->setPosition(x, y + 1.0F);
           m_surface->addChild(std::move(icon));
           x += 14.0F + 6.0F;

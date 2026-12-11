@@ -15,7 +15,7 @@
 #include "shell/notification/kusanagi_notification_card.h"
 #include "ui/builders.h"
 #include "ui/controls/input.h"
-#include "wayland/layer_surface.h"
+#include "shell/wayland/layer_surface.h"
 #include "wayland/surface.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
@@ -440,7 +440,7 @@ void KusanagiNotificationPopups::destroySurface() {
   }
   m_input.setSceneRoot(nullptr);
   if (m_surface != nullptr) {
-    m_surface->clearBlurRegion();
+    m_surface->setBlurRegion({});
     m_surface->setSceneRoot(nullptr);
   }
   m_root.reset();
@@ -677,7 +677,7 @@ void KusanagiNotificationPopups::updateRegions() {
   }
   m_surface->setInputRegion(input);
   if (blur.empty()) {
-    m_surface->clearBlurRegion();
+    m_surface->setBlurRegion({});
   } else {
     m_surface->setBlurRegion(blur);
   }

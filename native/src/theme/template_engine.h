@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/toml.h" // IWYU pragma: keep
+#include "config/toml.h" // IWYU pragma: keep
 
 #include <atomic>
 #include <cstdint>
@@ -41,6 +41,7 @@ namespace kusanagi::theme {
       std::string configFile;
       std::unordered_set<std::string> enabledTemplates;
       std::function<bool()> cancelRequested;
+      std::function<void(std::string)> hookWarningCallback;
       std::string schemeType = "content";
       bool verbose = true;
       std::shared_ptr<const toml::table> configTable;
@@ -49,6 +50,8 @@ namespace kusanagi::theme {
       // Hard cancel for synchronous user commands: when set true (e.g. at shutdown) an in-flight
       // inline hook or dynamic path command has its process group terminated instead of blocking teardown.
       std::shared_ptr<std::atomic<bool>> hookCancel;
+      // Skip post_hook/post_action for entries whose outputs were all already up to date.
+      bool skipHooksWhenUnchanged = false;
     };
 
     explicit TemplateEngine(ThemeData themeData);

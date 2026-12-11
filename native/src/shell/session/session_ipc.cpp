@@ -2,7 +2,7 @@
 
 #include "config/config_service.h"
 #include "config/config_types.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "ipc/ipc_arg_parse.h"
 #include "ipc/ipc_service.h"
 #include "shell/kusanagi/kusanagi_style.h"
@@ -16,14 +16,14 @@
 
 namespace {
 
-  [[nodiscard]] SessionPanelActionConfig builtinAction(std::string_view action) {
+  SessionPanelActionConfig builtinAction(std::string_view action) {
     return SessionPanelActionConfig{.action = std::string(action)};
   }
 
-  [[nodiscard]] std::string unknownSessionActionError(std::string_view action) {
+  std::string unknownSessionActionError(std::string_view action) {
     return "error: unknown session action \""
         + std::string(action)
-        + "\" (try: lock, suspend, lock-and-suspend, logout, reboot, shutdown)\n";
+        + "\" (try: lock, suspend, lock-and-suspend, logout, reboot, reboot-uefi, shutdown)\n";
   }
 
 } // namespace
@@ -32,7 +32,7 @@ void registerSessionIpc(IpcService& ipc, SessionActionRunner& runner, LockScreen
   const auto dispatch = [&runner, &lockScreen, &config](const std::string& args) -> std::string {
     const auto parts = kusanagi::ipc::splitWords(args);
     if (parts.empty()) {
-      return "error: session requires <lock|suspend|lock-and-suspend|logout|reboot|shutdown>\n";
+      return "error: session requires <lock|suspend|lock-and-suspend|logout|reboot|reboot-uefi|shutdown>\n";
     }
 
     const std::string& ipcAction = parts[0];

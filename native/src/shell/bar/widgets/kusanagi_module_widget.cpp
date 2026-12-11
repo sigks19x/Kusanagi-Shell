@@ -1,3 +1,4 @@
+#include "shell/wayland/foreign_toplevels.h"
 #include "shell/bar/widgets/kusanagi_module_widget.h"
 
 #include "shell/bar/widgets/kusanagi_taskbar.h"
@@ -5,7 +6,7 @@
 #include "compositors/compositor_platform.h"
 #include "core/deferred_call.h"
 #include "core/files/resource_paths.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "dbus/bluetooth/bluetooth_service.h"
 #include "dbus/mpris/mpris_service.h"
 #include "dbus/upower/upower_service.h"
@@ -811,7 +812,7 @@ KusanagiModuleWidget::Data KusanagiModuleWidget::collect(const json& o) const {
       m_lastWindow = win;
     } else if (m_lastWindow && m_services.platform != nullptr) {
       bool alive = false;
-      m_services.platform->wayland().visitWlrToplevels([&](const WlrToplevelSnapshot& w) {
+      m_services.platform->foreignToplevels().visitWlrToplevels([&](const WlrToplevelSnapshot& w) {
         if (w.handle == m_lastWindow->handle) {
           alive = true;
           m_lastWindow->title = w.title;
@@ -877,7 +878,7 @@ KusanagiModuleWidget::Data KusanagiModuleWidget::collect(const json& o) const {
         }
       }
     }
-    const bool blocked = st != nullptr && (st->rfkillSoftBlocked || st->rfkillHardBlocked);
+    const bool blocked = st != nullptr && (st->rfkillSoftBlocked);
     d.shown = st != nullptr && st->adapterPresent;
     d.status = blocked ? "blocked" : st == nullptr || !st->powered ? "off" : first != nullptr ? "connected" : "on";
     d.vars["device"] = first != nullptr ? first->alias : "";
@@ -1211,7 +1212,7 @@ void KusanagiModuleWidget::doUpdate(Renderer& renderer) {
   // stack modules by it, and multi-line formats ("{time}\n{date}") are spaced by it.
   {
     const float px = static_cast<float>(size) * fontScale();
-    const auto fm = renderer.measureFont(px, bold ? FontWeight::Bold : labelFontWeight(), font.empty() ? labelFontFamily() : font);
+    const auto fm = renderer.measureFont(px, TextFont{.weight = bold ? FontWeight::Bold : labelFontWeight(), .family = std::string(font.empty() ? labelFontFamily() : font)});
     const float pitch = std::round(-fm.top) + std::round(fm.bottom);
     const auto lines = static_cast<float>(std::count(markup.begin(), markup.end(), '\n') + 1);
     m_textHeight = markup.empty() ? 0.0F : lines * pitch;
@@ -1225,8 +1226,7 @@ void KusanagiModuleWidget::doUpdate(Renderer& renderer) {
   // labels keep their advance width.
   float iconWidth = 0.0F;
   if (isLoneIconGlyph(stripTags(markup))) {
-    const auto tm = renderer.measureText(markup, static_cast<float>(size) * fontScale(), bold ? FontWeight::Bold : labelFontWeight(), 0.0F, 1,
-                                         TextAlign::Center, font.empty() ? labelFontFamily() : font, TextEllipsize::End, true);
+    const auto tm = renderer.measureText(markup, static_cast<float>(size) * fontScale(), TextFont{.weight = bold ? FontWeight::Bold : labelFontWeight(), .family = std::string(font.empty() ? labelFontFamily() : font)}, 0.0F, 1, TextAlign::Center, TextEllipsize::End, true);
     iconWidth = std::ceil(std::max(tm.width, tm.inkRight - std::min(0.0F, tm.inkLeft)));
   }
   m_label->setMinWidth(iconWidth);
@@ -1326,7 +1326,7 @@ void KusanagiModuleWidget::doLayout(Renderer& renderer, float containerWidth, fl
   }
   if (m_logo != nullptr) {
     if (!m_logoLoaded) {
-      m_logoLoaded = m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), static_cast<int>(logoS * 2.0F), true);
+      m_logoLoaded = m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), {.targetSize = static_cast<int>(logoS * 2.0F), .mipmap = true});
     }
     const float at = lead + labelAlong + (labelAlong > 0.0F ? 6.0F * s : 0.0F);
     m_logo->setSize(logoS, logoS);

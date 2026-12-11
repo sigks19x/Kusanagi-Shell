@@ -22,9 +22,12 @@
 #include "time/time_format.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -46,33 +49,35 @@ namespace kusanagi::config {
     // merging continues with what parsed. `originsOut` collects each key's source
     // position in the same precedence order.
     toml::table mergeSources(
-        std::string_view configDir, std::string_view settingsTomlPath, schema::Diagnostics& diag,
-        std::vector<std::filesystem::path>& loadedFilesOut, ConfigOriginIndex& originsOut
+        std::string_view configDir, std::span<const std::string> systemConfigDirs, std::string_view settingsTomlPath,
+        schema::Diagnostics& diag, std::vector<std::filesystem::path>& loadedFilesOut, ConfigOriginIndex& originsOut
     ) {
-      auto mergeResult = mergeConfigWithIncludes(configDir);
+      auto mergeResult = mergeConfigWithIncludes(configDir, systemConfigDirs);
       toml::table merged = std::move(mergeResult.merged);
       loadedFilesOut = std::move(mergeResult.loadedFiles);
       originsOut = std::move(mergeResult.origins);
       if (!mergeResult.firstError.empty()) {
         diag.fatalAt(std::move(mergeResult.firstErrorOrigin), "syntax", mergeResult.firstError, "config.syntax");
       }
+      toml::table sidecar;
       if (!settingsTomlPath.empty() && std::filesystem::exists(settingsTomlPath)) {
         const std::filesystem::path settingsFile{std::string(settingsTomlPath)};
         try {
-          toml::table sidecar = toml::parse_file(std::string(settingsTomlPath));
+          sidecar = toml::parse_file(settingsTomlPath);
           originsOut.record(settingsFile, sidecar);
           if (const auto version = storedConfigVersion(sidecar, diag); version.has_value()) {
-            const int appliedVersion = applyPendingConfigMigrations(sidecar, *version, diag);
+            const int appliedVersion = applyPendingConfigMigrations(sidecar, merged, *version, diag);
             sidecar.insert_or_assign(kConfigVersionKey, static_cast<std::int64_t>(appliedVersion));
           }
           ConfigService::deepMerge(merged, sidecar);
         } catch (const toml::parse_error& e) {
+          sidecar.clear();
           diag.fatalAt(parseErrorOrigin(e, settingsFile), "syntax", std::string(e.description()), "config.syntax");
         }
       }
       merged.erase(kConfigVersionKey);
       LegacyConfigIssues issues;
-      normalizeLegacyConfig(merged, issues);
+      normalizeLegacyConfig(merged, issues, &sidecar);
       for (const LegacyConfigIssue& issue : issues) {
         diag.warn(issue.path, issue.message);
       }
@@ -116,11 +121,11 @@ namespace kusanagi::config {
       if (launcherTbl == nullptr) {
         return;
       }
-      if (const auto* prefixVal = (*launcherTbl)["provider_prefix"].as_string()) {
-        if (prefixVal->get().empty()) {
-          diag.warn("shell.launcher.provider_prefix", "is empty, falling back to '/'");
-        }
+      if (const auto* prefixVal = (*launcherTbl)["provider_prefix"].as_string();
+          prefixVal && prefixVal->get().empty()) {
+        diag.warn("shell.launcher.provider_prefix", "is empty, falling back to '/'");
       }
+
       const auto* providersTbl = (*launcherTbl)["providers"].as_table();
       if (providersTbl == nullptr) {
         return;
@@ -141,7 +146,7 @@ namespace kusanagi::config {
         if (provTbl == nullptr) {
           continue;
         }
-        std::string providerName = StringUtils::toLower(std::string(key.str()));
+        std::string providerName = StringUtils::toLower(key.str());
         if (providerName == "applications") {
           diag.warn(
               "shell.launcher.providers.applications", "custom settings are not allowed (Applications is always global)"
@@ -361,7 +366,7 @@ namespace kusanagi::config {
       case WidgetSettingType::Color:
         if (auto v = node.value<std::string>()) {
           try {
-            (void)colorSpecFromConfigString(*v); // empty context: diag already carries the path
+            colorSpecFromConfigString(*v); // empty context: diag already carries the path
           } catch (const std::exception& e) {
             reportError(path, e.what());
           }
@@ -388,11 +393,11 @@ namespace kusanagi::config {
         const auto field = std::ranges::find(fields, keyStr, &schema::WidgetSettingField::key);
         if (field == fields.end()) {
           if (flagUnknown) {
-            diag.warn(base + "." + keyStr, "unknown setting");
+            diag.warn(std::format("{}.{}", base, keyStr), "unknown setting");
           }
           continue;
         }
-        validateWidgetValue(node, *field, base + "." + keyStr, diag, componentOwner);
+        validateWidgetValue(node, *field, std::format("{}.{}", base, keyStr), diag, componentOwner);
       }
     }
 
@@ -506,7 +511,12 @@ namespace kusanagi::config {
         const auto fields = settings::widgetSettingSchema(type, &wc, &pluginRegistry);
         // Plugin widgets resolve their settings from a static plugin.toml manifest, so
         // unknown keys are flagged like any other widget.
-        validateSettingsMap(*tbl, fields, base, /*flagUnknown=*/true, diag, /*ignoreKeys=*/{"type"}, base);
+        // "fill" is the bar's own key (a whole bar drawn by one script), not the widget's.
+        validateSettingsMap(
+            *tbl, fields, base, /*flagUnknown=*/true, diag,
+            /*ignoreKeys=*/isPluginWidget ? std::unordered_set<std::string>{"type", "fill"} : std::unordered_set<std::string>{"type"},
+            base
+        );
         if (auto error = settings::validateWidgetSemantics(type, &wc); error.has_value()) {
           diag.componentError(base, base, *error);
         }
@@ -522,6 +532,79 @@ namespace kusanagi::config {
       }
     }
 
+    // Wrong-type checks for the keys the desktop and lockscreen widget parsers read by hand
+    // (config_service.cpp parseWidgetsPlacementSection); those parsers skip bad values silently.
+    void validateWidgetSectionTypes(const toml::table& section, std::string_view prefix, schema::Diagnostics& diag) {
+      struct Expected {
+        std::string_view key;
+        bool (*matches)(const toml::node&);
+        std::string_view description;
+      };
+      constexpr auto isBool = [](const toml::node& n) { return n.is_boolean(); };
+      constexpr auto isInt = [](const toml::node& n) { return n.value<std::int64_t>().has_value(); };
+      constexpr auto isNumber = [](const toml::node& n) { return n.is_number(); };
+      constexpr auto isString = [](const toml::node& n) { return n.is_string(); };
+      constexpr auto isTable = [](const toml::node& n) { return n.is_table(); };
+      const auto check = [&diag](const toml::table& tbl, std::string_view base, std::span<const Expected> keys) {
+        for (const Expected& expected : keys) {
+          if (const toml::node* node = tbl.get(expected.key); node != nullptr && !expected.matches(*node)) {
+            schema::warnWrongType(diag, schema::joinPath(base, expected.key), *node, expected.description);
+          }
+        }
+      };
+
+      static constexpr std::array kSection = {
+          Expected{"enabled", isBool, "a boolean"},
+          Expected{"schema_version", isInt, "an integer"},
+          Expected{"grid", isTable, "a table"},
+          Expected{"widget", isTable, "a table"},
+      };
+      check(section, prefix, kSection);
+      if (const toml::node* order = section.get("widget_order"); order != nullptr) {
+        if (const auto* arr = order->as_array()) {
+          schema::readStringArray(*arr, schema::joinPath(prefix, "widget_order"), diag);
+        } else {
+          schema::warnWrongType(diag, schema::joinPath(prefix, "widget_order"), *order, "an array of strings");
+        }
+      }
+      if (const auto* grid = section["grid"].as_table()) {
+        static constexpr std::array kGrid = {
+            Expected{"visible", isBool, "a boolean"},
+            Expected{"cell_size", isInt, "an integer"},
+            Expected{"major_interval", isInt, "an integer"},
+        };
+        check(*grid, schema::joinPath(prefix, "grid"), kGrid);
+      }
+      const auto* widgets = section["widget"].as_table();
+      if (widgets == nullptr) {
+        return;
+      }
+      static constexpr std::array kWidget = {
+          Expected{"id", isString, "a string"},
+          Expected{"type", isString, "a string"},
+          Expected{"output", isString, "a string"},
+          Expected{"cx", isNumber, "a number"},
+          Expected{"cy", isNumber, "a number"},
+          Expected{"placement_width", isNumber, "a number"},
+          Expected{"placement_height", isNumber, "a number"},
+          Expected{"box_width", isNumber, "a number"},
+          Expected{"box_height", isNumber, "a number"},
+          Expected{"rotation", isNumber, "a number"},
+          Expected{"flip_x", isBool, "a boolean"},
+          Expected{"flip_y", isBool, "a boolean"},
+          Expected{"enabled", isBool, "a boolean"},
+          Expected{"settings", isTable, "a table"},
+      };
+      const std::string widgetBase = schema::joinPath(prefix, "widget");
+      for (const auto& [id, node] : *widgets) {
+        if (const auto* tbl = node.as_table()) {
+          check(*tbl, schema::joinPath(widgetBase, id.str()), kWidget);
+        } else {
+          schema::warnWrongType(diag, schema::joinPath(widgetBase, id.str()), node, "a table");
+        }
+      }
+    }
+
     void validateDesktopWidgets(
         const toml::table& root, schema::Diagnostics& diag, scripting::PluginRegistry& pluginRegistry
     ) {
@@ -529,6 +612,7 @@ namespace kusanagi::config {
       if (dw == nullptr) {
         return;
       }
+      validateWidgetSectionTypes(*dw, "desktop_widgets", diag);
       static const std::unordered_set<std::string> kTopLevel = {
           "enabled", "schema_version", "grid", "widget", "widget_order"
       };
@@ -612,6 +696,7 @@ namespace kusanagi::config {
       if (section == nullptr) {
         return;
       }
+      validateWidgetSectionTypes(*section, "lockscreen_widgets", diag);
       static const std::unordered_set<std::string> kTopLevel = {
           "enabled", "schema_version", "grid", "widget", "widget_order"
       };
@@ -693,13 +778,22 @@ namespace kusanagi::config {
       }
       for (const auto& [name, node] : *bars) {
         if (name.str() == std::string_view("order")) {
+          if (const auto* arr = node.as_array()) {
+            schema::readStringArray(*arr, "bar.order", diag);
+          } else {
+            schema::warnWrongType(diag, "bar.order", node, "an array of strings");
+          }
           continue;
         }
         const auto* barTbl = node.as_table();
         if (barTbl == nullptr) {
+          schema::warnWrongType(diag, "bar." + std::string(name.str()), node, "a table");
           continue;
         }
         const std::string base = "bar." + std::string(name.str());
+        if (const toml::node* position = barTbl->get("position"); position != nullptr && !position->is_string()) {
+          schema::warnWrongType(diag, base + ".position", *position, "a string");
+        }
         std::vector<std::string> unknown;
         schema::collectUnknownKeys(*barTbl, schema::barFieldsSchema(), base, unknown);
         for (const auto& path : unknown) {
@@ -747,20 +841,7 @@ namespace kusanagi::config {
 
       // Resolve the candidate's plugin catalog without mutating the live registry.
       scripting::PluginRegistry pluginRegistry;
-      {
-        PluginsConfig pc;
-        schema::Diagnostics sink; // schema issues are already reported by checkSection above
-        if (const auto* pluginsTbl = merged["plugins"].as_table()) {
-          const bool sourcesConfigured = (*pluginsTbl)["source"].as_array() != nullptr;
-          schema::readInto(*pluginsTbl, pc, schema::pluginsSchema(), "plugins", sink);
-          if (!sourcesConfigured && pc.sources.empty()) {
-            pc.sources = defaultPluginSources();
-          }
-        } else {
-          pc.sources = defaultPluginSources();
-        }
-        scripting::applyPluginSourcesToRegistry(pluginRegistry, pc);
-      }
+      scripting::applyPluginSourcesToRegistry(pluginRegistry, schema::readPluginsSection(merged));
 
       validateLocation(merged, diag);
       validateBars(merged, diag);
@@ -781,11 +862,13 @@ namespace kusanagi::config {
 
   } // namespace
 
-  schema::Diagnostics validateConfigSources(std::string_view configDir, std::string_view settingsTomlPath) {
+  schema::Diagnostics validateConfigSources(
+      std::string_view configDir, const std::span<const std::string> systemConfigDirs, std::string_view settingsTomlPath
+  ) {
     schema::Diagnostics diag;
     std::vector<std::filesystem::path> loadedFiles;
     ConfigOriginIndex origins;
-    const toml::table merged = mergeSources(configDir, settingsTomlPath, diag, loadedFiles, origins);
+    const toml::table merged = mergeSources(configDir, systemConfigDirs, settingsTomlPath, diag, loadedFiles, origins);
     // [include] is stripped from the merged table, so validate each loaded file's
     // raw [include] shape directly (covers root and subdirectory includes).
     for (const auto& file : loadedFiles) {
@@ -806,7 +889,7 @@ namespace kusanagi::config {
     const std::filesystem::path file{std::string(path)};
     toml::table parsed;
     try {
-      parsed = toml::parse_file(std::string(path));
+      parsed = toml::parse_file(path);
     } catch (const toml::parse_error& e) {
       diag.fatalAt(parseErrorOrigin(e, file), "syntax", std::string(e.description()), "config.syntax");
       return diag;

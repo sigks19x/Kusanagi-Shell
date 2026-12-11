@@ -79,7 +79,7 @@ namespace kusanagi::sp {
         if (!m_loaded) {
           m_loaded = true;
           if (m_path.empty()) m_image->clear(renderer);
-          else (void)m_image->setSourceFile(renderer, m_path, 426);
+          else (void)m_image->setSourceFile(renderer, m_path, {.targetSize = 426});
         }
         // The row is 36 px narrower than the page; the name may use the page width minus 260.
         m_name->setMaxWidth(std::max(1.0F, width + 36.0F - 260.0F));

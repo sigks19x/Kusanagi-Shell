@@ -1,12 +1,13 @@
 # Install Kusanagi
 
-Kusanagi runs inside a Wayland session. You need a compositor first: MangoWM, Hyprland,
-niri, sway or labwc are the usual choices. KDE Plasma and dwl have additional setup notes below.
+Kusanagi runs inside a Wayland session. You need a compositor first. Kusanagi is made for
+[s9wm](https://github.com/sigks19x/s9wm) (see [Kusanagi on s9wm](s9wm.md)); MangoWM, Hyprland,
+niri, sway and labwc work too. KDE Plasma and dwl have additional setup notes below.
 
 ## Portable download
 
 Get `kusanagi-0.3.1-linux-x86_64.tar.xz` and `SHA256SUMS` from the same
-[GitHub release](https://github.com/ks19x/Kusanagi-Shell/releases). Substitute the version
+[GitHub release](https://github.com/sigks19x/Kusanagi-Shell/releases). Substitute the version
 below if you downloaded a newer one. The separate `library-sources` archive is for
 rebuilding the bundled libraries; it is not needed to run Kusanagi.
 
@@ -88,6 +89,7 @@ compositor or enable system services. The source installer can do those addition
 
 | Session | What gets added |
 | --- | --- |
+| s9wm | Use the integration file s9wm ships, see [Kusanagi on s9wm](s9wm.md) |
 | MangoWM, Hyprland, niri, sway | A Kusanagi config file and an include in the main config |
 | labwc | A marked keyboard block and an autostart entry |
 | KDE Plasma Wayland | Desktop autostart and command shortcuts; log in again to activate them |
@@ -137,7 +139,7 @@ A login screen set up before 0.3.0 still runs the old QML version until you run
 Install Git, then:
 
 ```sh
-git clone https://github.com/ks19x/Kusanagi-Shell.git
+git clone https://github.com/sigks19x/Kusanagi-Shell.git
 cd Kusanagi-Shell
 ./install.sh --dry-run
 ./install.sh
@@ -219,7 +221,7 @@ daemon, then choose which one should provide the feature.
 manually before enabling idle locking on a new setup.
 
 For a bug report, include your distribution, compositor, Kusanagi version and relevant log output.
-[Open an issue here](https://github.com/ks19x/Kusanagi-Shell/issues). Check logs for private information
+[Open an issue here](https://github.com/sigks19x/Kusanagi-Shell/issues). Check logs for private information
 before posting them.
 
 ## Removing it

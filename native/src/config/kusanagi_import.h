@@ -25,5 +25,8 @@ namespace kusanagi::config {
   // Loads only the look (kusanagi::settings() and the UI palette), without the config pipeline and without
   // writing anything. Used by `kusanagi-shell --greeter`, whose home is read-only. False without settings.json.
   bool loadKusanagiLook(const std::filesystem::path& configDir);
+  // Why settings.json couldn't be used the last time it was read ("" when it was fine). The shell then runs on
+  // settings.json.last-good, the last copy that parsed; Settings → Overview shows the problem.
+  [[nodiscard]] std::string settingsProblem();
 
 } // namespace kusanagi::config

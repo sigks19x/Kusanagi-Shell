@@ -7,5 +7,4 @@ struct SysmonWidgetDefinitionContext {
   bool verticalBar = false;
 };
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<SysmonWidget::Options, SysmonWidgetDefinitionContext>&
-sysmonWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<SysmonWidget::Options, SysmonWidgetDefinitionContext>& sysmonWidgetDefinition();

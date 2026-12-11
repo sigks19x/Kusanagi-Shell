@@ -2,7 +2,7 @@ pkgbase = kusanagi-git
 	pkgdesc = Desktop shell for Wayland: bar, launcher, control panel, notifications, wallpapers, lock screen (git)
 	pkgver = 0.2.0.r36.gee900e8
 	pkgrel = 1
-	url = https://github.com/ks19x/Kusanagi-Shell
+	url = https://github.com/sigks19x/Kusanagi-Shell
 	install = kusanagi.install
 	arch = x86_64
 	arch = aarch64
@@ -79,7 +79,7 @@ pkgbase = kusanagi-git
 	optdepends = labwc: a compositor Kusanagi sets up
 	provides = kusanagi=0.3.0
 	conflicts = kusanagi
-	source = kusanagi::git+https://github.com/ks19x/Kusanagi-Shell.git
+	source = kusanagi::git+https://github.com/sigks19x/Kusanagi-Shell.git
 	sha256sums = SKIP
 
 pkgname = kusanagi-git

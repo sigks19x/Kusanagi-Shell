@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mango"
+wm_dir=mango wm_ipc=mmsg
+
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/$wm_dir"
 config_file="$config_dir/config.conf"
 theme_file="$config_dir/kusanagi.conf"
 changed=0
@@ -22,5 +24,5 @@ if [ -e "$theme_file" ] || [ -L "$theme_file" ]; then
 fi
 
 if [ "$changed" -eq 1 ]; then
-    mmsg dispatch reload_config 2>/dev/null || true
+    "$wm_ipc" dispatch reload_config 2>/dev/null || true
 fi

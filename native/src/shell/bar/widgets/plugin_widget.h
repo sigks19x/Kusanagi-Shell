@@ -6,10 +6,10 @@
 #include "scripting/plugin_runtime_context.h"
 #include "scripting/plugin_script_watcher.h"
 #include "scripting/script_runtime.h"
+#include "scripting/ui/ui_tree.h"
+#include "scripting/ui/ui_tree_reconciler.h"
 #include "shell/bar/widget.h"
 #include "ui/palette.h"
-#include "ui/ui_tree.h"
-#include "ui/ui_tree_reconciler.h"
 
 #include <chrono>
 #include <cstdint>
@@ -58,16 +58,34 @@ public:
   void luaSetVisible(bool visible);
   void luaSetUpdateInterval(float ms);
   void setUpdateDeferralCallback(std::function<bool()> callback);
-  [[nodiscard]] bool isVertical() const { return m_isVertical; }
+  // While every screen is off nobody sees the bar: script widgets stop ticking, and update at once on wake.
+  static void setScreensAsleep(bool asleep);
+  // Outputs (connector names) covered by a fullscreen window, e.g. a game: their script widgets stop ticking too,
+  // unless the bar sits on the overlay layer above fullscreen windows.
+  static void setCoveredOutputs(std::vector<std::string> outputs);
+  void setAboveFullscreen(bool above) noexcept { m_aboveFullscreen = above; }
+  bool isVertical() const { return m_isVertical; }
+  void setBarHoverTint(bool enabled) noexcept { m_barHoverTint = enabled; }
+  // The widget is the whole bar: it takes the full bar area and its script lays out everything in it.
+  void setFill(bool fill) noexcept { m_fill = fill; }
+  bool expandsInLane() const noexcept override { return m_fill; }
+  bool wantsBarHoverTint() const noexcept override { return m_barHoverTint; }
 
   // PluginIpcEndpoint
-  [[nodiscard]] std::string_view ipcEntryId() const override { return m_entryId; }
-  [[nodiscard]] std::string_view ipcOutputName() const override { return m_outputName; }
-  [[nodiscard]] std::string_view ipcBarName() const override { return m_barName; }
-  [[nodiscard]] DispatchResult
+  std::string_view ipcEntryId() const override { return m_entryId; }
+  std::string_view ipcOutputName() const override { return m_outputName; }
+  std::string_view ipcBarName() const override { return m_barName; }
+  DispatchResult
   dispatchIpc(std::string_view event, std::string_view payload, const scripting::ScriptSnapshot& snapshot) override;
 
 private:
+  static std::vector<PluginWidget*>& liveWidgets();
+  static inline bool s_screensAsleep = false;
+  static inline std::vector<std::string> s_coveredOutputs;
+  static void resumeAwakeWidgets();
+  bool paused() const;
+  bool m_sleeping = false;
+  bool m_aboveFullscreen = false;
   enum class ScriptColorMode {
     Auto,
     Script,
@@ -83,19 +101,20 @@ private:
   void doLayout(Renderer& renderer, float containerWidth, float containerHeight) override;
   void doUpdate(Renderer& renderer) override;
 
-  [[nodiscard]] static ColorSpec
-  resolveScriptColor(const ScriptColorState& state, const ColorSpec& defaultColor) noexcept;
-  [[nodiscard]] static ScriptColorMode scriptColorModeFromToken(std::string_view token) noexcept;
-  [[nodiscard]] static std::optional<ColorSpec> scriptColorFromToken(std::string_view token) noexcept;
-  [[nodiscard]] std::filesystem::path resolvePluginPath(std::string_view path) const;
+  static ColorSpec resolveScriptColor(const ScriptColorState& state, const ColorSpec& defaultColor) noexcept;
+  static ScriptColorMode scriptColorModeFromToken(std::string_view token) noexcept;
+  static std::optional<ColorSpec> scriptColorFromToken(std::string_view token) noexcept;
+  std::filesystem::path resolvePluginPath(std::string_view path) const;
 
   void reloadScript();
   void reloadImage();
-  void handleScriptResult(scripting::ScriptResult result);
+  void handleScriptResult(const scripting::ScriptResult& result);
+  void showScriptError(const std::string& error);
+  void clearScriptError();
   void applyScriptPatch(const scripting::ScriptPatch& patch);
   void applyUiTreePatch(const ui::UiTreeNode& patchTree);
-  [[nodiscard]] scripting::ScriptSnapshot makeScriptSnapshot() const;
-  [[nodiscard]] std::string focusedOutputName() const;
+  scripting::ScriptSnapshot makeScriptSnapshot() const;
+  std::string focusedOutputName() const;
   void syncImage(Renderer& renderer);
   void setupImageWatch();
   void teardownImageWatch();
@@ -105,10 +124,10 @@ private:
   void startUpdateTimer();
   void armDeferredUpdate(std::uint64_t generation);
   void handleUpdateTimer();
-  [[nodiscard]] std::chrono::milliseconds initialUpdateDelay(std::chrono::milliseconds interval) const noexcept;
+  std::chrono::milliseconds initialUpdateDelay(std::chrono::milliseconds interval) const noexcept;
   void runScriptUpdate();
   void scheduleDeferredUpdate();
-  [[nodiscard]] bool shouldDeferUpdate() const;
+  bool shouldDeferUpdate() const;
 
   // Audio-reactive widgets (e.g. bongocat): subscribe to the PipeWire spectrum and
   // forward each frame to the script's onAudioSpectrum(values, state) callback.
@@ -116,6 +135,9 @@ private:
   void teardownAudioSpectrum();
   void handleAudioSpectrumChanged();
 
+  bool m_fill = false;
+  float m_areaWidth = 0.0F;  // the bar area the bar laid this widget out in (barWidget.size())
+  float m_areaHeight = 0.0F;
   std::string m_entryId; // "author/plugin:entry"
   std::filesystem::path m_sourcePath;
   std::filesystem::path m_pluginDir;
@@ -148,8 +170,13 @@ private:
   // Declarative mode: barWidget.render(tree) reconciles into m_uiHost and hides
   // the imperative glyph/image/label row.
   Flex* m_uiHost = nullptr;
+  // Preview layer for ui.dragSource ghosts (see create()).
+  Node* m_dragOverlay = nullptr;
   ui::UiTreeReconciler m_reconciler;
   std::optional<ui::UiTreeNode> m_tree;
+  // The script's own tree while its error badge is shown, restored by the next good result.
+  std::optional<ui::UiTreeNode> m_treeBeforeError;
+  bool m_errorShown = false;
   bool m_warnedImperativeWhileDeclarative = false;
   ScriptColorState m_textColor;
   ScriptColorState m_glyphColor;
@@ -164,6 +191,7 @@ private:
   bool m_updateDeferred = false;
   bool m_isVertical = false;
   bool m_enableScroll = true;
+  bool m_barHoverTint = true;
   bool m_glyphVisible = false;
   bool m_imageWatch = false;
   bool m_imageDirty = false;

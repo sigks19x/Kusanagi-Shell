@@ -163,6 +163,104 @@ becomes the level for `icons` and thresholds.
 | `refresh: true` | re-run right after a click action |
 | `game: true` | keep running in game mode (it pauses otherwise) |
 
+### script: a module you write in Luau
+
+When a format string and a shell command aren't enough, write the module itself. Put a file in
+`~/.config/kusanagi/modules/`, say `net.luau`, and place it like any other module:
+
+```json
+{ "type": "script", "name": "net", "iface": "wlan0", "bg": "card", "radius": 8 }
+```
+
+The style keys (`bg`, `radius`, `padding`, `click`, …) work as on every module. All the entry's
+keys also reach the script as JSON, so a module can take its own options (`iface` here). Saving
+the `.luau` file reloads the module; a new file is picked up the next time `settings.json` is saved.
+
+The script draws with the same `ui.*` tree the desktop widgets and panels use (rows, columns,
+labels, glyphs, images, rings, graphs, progress bars, buttons, with `translateX`, `scale`,
+`rotation` and `opacity` for motion), and gets the whole runtime API: `kusanagi.runAsync`,
+`kusanagi.runStream`, `kusanagi.http`, `kusanagi.readFile`, `kusanagi.systemStats`,
+`kusanagi.mediaPlayer`, `kusanagi.getColor`, `kusanagi.notify`, `kusanagi.json` and more.
+
+```lua
+-- ~/.config/kusanagi/modules/net.luau: download speed with a sparkline
+local opts = kusanagi.json.decode(kusanagi.getConfig("options")) or {}
+local iface = opts.iface or "wlan0"
+local history, last = {}, nil
+
+local function rxBytes()
+  local text = kusanagi.readFile("/sys/class/net/" .. iface .. "/statistics/rx_bytes")
+  return tonumber(text or "") or 0
+end
+
+function update()
+  kusanagi.setUpdateInterval(1000)
+  local now = rxBytes()
+  local rate = last and (now - last) or 0
+  last = now
+  table.insert(history, math.min(rate / 5e6, 1))
+  if #history > 24 then table.remove(history, 1) end
+
+  barWidget.render(ui.row({ gap = 6, align = "center" }, {
+    ui.glyph({ name = "download", color = "primary" }),
+    ui.label({ text = string.format("%.1f MB/s", rate / 1e6) }),
+    ui.graph({ values = history, color = "primary", width = 40, height = 14, fillOpacity = 0.3 }),
+  }))
+end
+
+function onClick()
+  kusanagi.runAsync("nm-connection-editor")
+end
+```
+
+Callbacks the bar calls: `update()` (on the interval set with `kusanagi.setUpdateInterval(ms)`,
+and after every reload), `onClick()`, `onRightClick()`, `onMiddleClick()`, `onScroll(axis, steps)`
+and `onHover(inside)`. Colours are palette roles (`primary`, `on_surface`, `surface_container/0.6`,
+…) or `#rrggbb`, so a module follows the wallpaper like the rest of the bar.
+
+A module draws nothing until its first `render`. Errors land in `kusanagi log`. Module names use
+letters, digits, `-` and `_`.
+
+## A bar you write yourself
+
+A bar can be one script instead of a list of modules. Name a file in `~/.config/kusanagi/modules/`
+with `script`; the bar keeps only its surface keys (`position`, `screen`, `size`, `length`, `margin`,
+`exclusive`, `layer`, `autohide`, `bg`, `radius`) and the script draws everything along it:
+
+```json
+"bars": [{ "position": "top", "size": 32, "script": "mybar", "options": { "accent": "primary" } }]
+```
+
+The script's root fills the bar. `barWidget.size()` returns the bar's width and height, and
+`update()` runs again when they change. `options` arrive like a module's (`kusanagi.getConfig("options")`).
+Use `ui.spacer({ flexGrow = 1 })` to push things apart, and clickable rows/buttons with `onClick`
+for each part of the bar:
+
+```lua
+-- ~/.config/kusanagi/modules/mybar.luau
+local opts = kusanagi.json.decode(kusanagi.getConfig("options")) or {}
+local accent = opts.accent or "primary"
+
+function update()
+  kusanagi.setUpdateInterval(1000)
+  local cpu = (kusanagi.systemStats() or {}).cpu or {}
+  local usage = cpu.usagePercent or 0
+  barWidget.render(ui.row({ align = "center", paddingH = 10, gap = 12,
+                            fill = "surface/0.85", radius = 10 }, {
+    ui.button({ glyph = "apps", variant = "ghost",
+                onClick = function() kusanagi.runAsync("kusanagi-shell msg panel-toggle launcher") end }),
+    ui.label({ text = os.date("%a %d %b"), color = accent }),
+    ui.spacer({ flexGrow = 1 }),
+    ui.label({ text = os.date("%H:%M"), fontWeight = "bold" }),
+    ui.spacer({ flexGrow = 1 }),
+    ui.ring({ progress = usage / 100, fill = accent, width = 16, height = 16 }),
+    ui.label({ text = string.format("%d%%", math.floor(usage)) }),
+  }))
+end
+```
+
+Built-in modules and a written bar can be mixed: a scripted bar on top, a module bar on the side.
+
 ## Example: a small powerline
 
 ```json

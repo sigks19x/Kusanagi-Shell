@@ -1,5 +1,5 @@
 #include "cursor-shape-v1-client-protocol.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "util/file_utils.h"
 #include "render/core/renderer.h"
 #include "shell/control_center/control_center_services.h"

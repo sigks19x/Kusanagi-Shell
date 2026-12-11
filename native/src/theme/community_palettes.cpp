@@ -3,6 +3,7 @@
 #include "core/deferred_call.h"
 #include "core/log.h"
 #include "net/http_client.h"
+#include "theme/fixed_palette_json.h"
 #include "util/file_utils.h"
 #include "util/string_utils.h"
 
@@ -10,6 +11,7 @@
 #include <array>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <sstream>
@@ -98,6 +100,7 @@ namespace kusanagi::theme {
           AvailablePalette palette;
           palette.name = paletteNameFromJson(item);
           palette.md5 = item.is_object() ? stringField(item, "md5") : std::string{};
+          palette.base = item.is_object() ? StringUtils::trim(stringField(item, "base")) : std::string{};
           palette.preview.dark = palettePreviewFromJson(item, "dark");
           palette.preview.light = palettePreviewFromJson(item, "light");
           if (!palette.name.empty()) {

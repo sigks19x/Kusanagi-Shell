@@ -3,4 +3,4 @@
 #include "shell/bar/widget_definition.h"
 #include "shell/bar/widgets/screenshot_widget.h"
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<ScreenshotWidget::Options>& screenshotWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<ScreenshotWidget::Options>& screenshotWidgetDefinition();

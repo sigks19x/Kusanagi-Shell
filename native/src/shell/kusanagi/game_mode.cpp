@@ -4,7 +4,7 @@
 #include "compositors/compositor_detect.h"
 #include "compositors/compositor_platform.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "ipc/ipc_service.h"
 #include "shell/kusanagi/kusanagi_style.h"
 
@@ -45,7 +45,7 @@ bool GameModeService::quiet() const { return m_active && kusanagi::opt<bool>("ga
 // Reads the user's own mango values for the effects game mode turns off, so they come back exactly.
 void GameModeService::readMangoDefaults() {
   static const std::regex line("^(blur|shadows|animations|layer_animations)=(\\d+)");
-  for (const char* file : {"/mango/config.conf", "/mango/rice.conf"}) {
+  for (const std::string& file : {std::string("/") + std::string(compositors::mangoConfigDir()) + "/config.conf", std::string("/") + std::string(compositors::mangoConfigDir()) + "/rice.conf"}) {
     std::ifstream in(configHome() + file);
     for (std::string l; std::getline(in, l);) {
       std::smatch m;
@@ -56,10 +56,14 @@ void GameModeService::readMangoDefaults() {
 
 void GameModeService::effects(bool on) {
   if (!kusanagi::opt<bool>("gamemode", "effects", true)) return;
-  if (compositors::isMango()) {
+  if (compositors::isS9wm()) {
+    // s9wm suspends the effects itself and restores the user's values exactly;
+    // "auto" hands it back to s9wm's own triggers (fullscreen, games).
+    (void)process::runAsync(std::vector<std::string>{"s9msg", "dispatch", on ? "gamemode,auto" : "gamemode,1"});
+  } else if (compositors::isMango()) {
     std::string cmd;
     for (const auto& [key, value] : m_mangoDefaults) {
-      cmd += "mmsg dispatch setoption," + key + "," + std::to_string(on ? value : 0) + "; ";
+      cmd += std::string(compositors::mangoIpcTool()) + " dispatch setoption," + key + "," + std::to_string(on ? value : 0) + "; ";
     }
     (void)process::runAsync(cmd);
   } else if (compositors::isHyprland()) {
@@ -104,6 +108,13 @@ void GameModeService::disable(bool byHand) {
 }
 
 void GameModeService::onToplevelsChanged() {
+  if (!m_compositorOptionsSent && compositors::isS9wm()) {
+    // Settings → Game mode → Variable refresh rate, handed to s9wm once it's up (it forgets on restart).
+    m_compositorOptionsSent = true;
+    (void)process::runAsync(std::vector<std::string>{
+        "s9msg", "dispatch",
+        std::string("setoption,gamemode_vrr,") + (kusanagi::opt<bool>("gamemode", "vrr", false) ? "1" : "0")});
+  }
   const auto top = m_platform.activeToplevel();
   bool fullscreen = false;
   if (top.has_value()) {

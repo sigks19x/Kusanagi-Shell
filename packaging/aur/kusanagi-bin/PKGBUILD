@@ -1,4 +1,4 @@
-# Maintainer: ks19x <326228137+ks19x@users.noreply.github.com>
+# Maintainer: sigks19x <196076239+sigks19x@users.noreply.github.com>
 # Prebuilt from the GitHub release (built in an archlinux container by .github/workflows/release.yml).
 # New version: bump pkgver, run updpkgsums (or paste the release's .sha256), makepkg --printsrcinfo > .SRCINFO.
 
@@ -8,7 +8,7 @@ pkgver=0.3.0
 pkgrel=1
 pkgdesc='Desktop shell for Wayland: bar, launcher, control panel, notifications, wallpapers, lock screen (prebuilt)'
 arch=('x86_64')
-url='https://github.com/ks19x/Kusanagi-Shell'
+url='https://github.com/sigks19x/Kusanagi-Shell'
 license=('MIT')
 depends=(
   # what kusanagi-shell links

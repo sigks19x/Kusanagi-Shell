@@ -1,7 +1,7 @@
 #pragma once
 
 #include "render/animation/animation_manager.h"
-#include "wayland/layer_surface.h"
+#include "shell/wayland/layer_surface.h"
 
 #include <cstdint>
 #include <functional>
@@ -37,7 +37,9 @@ enum class OsdKind : std::uint8_t {
   Media,
   Privacy,
   KeyboardBacklight,
-  GameMode
+  GameMode,
+  MediaVolume,
+  Custom
 };
 
 struct OsdContent {
@@ -49,6 +51,9 @@ struct OsdContent {
   bool overLimit = false;
   bool inactive = false;
 };
+
+// An OSD a script or `kusanagi msg osd-show` asks for: any icon and text, an optional level.
+[[nodiscard]] OsdContent customOsdContent(std::string icon, std::string value, std::optional<double> progress, bool inactive);
 
 // The game mode pill. Whether to announce it (gamemode.announce) is up to the caller.
 [[nodiscard]] OsdContent gameModeOsdContent(bool active);

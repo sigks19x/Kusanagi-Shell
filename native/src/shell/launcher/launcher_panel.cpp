@@ -26,7 +26,7 @@
 #include "ui/controls/virtual_grid_view.h"
 #include "ui/palette.h"
 #include "ui/style.h"
-#include "util/fuzzy_match.h"
+#include "launcher/fuzzy_match.h"
 #include "util/string_utils.h"
 
 #include <algorithm>
@@ -378,9 +378,9 @@ namespace {
       const int target = static_cast<int>(std::round(m_iconPx));
       bool ready = false;
       if (m_asyncTextures != nullptr) {
-        ready = m_image->setSourceFileAsync(renderer, *m_asyncTextures, m_iconPath, target, true);
+        ready = m_image->setSourceFile(renderer, m_iconPath, {.targetSize = target, .mipmap = true});
       } else {
-        ready = m_image->setSourceFile(renderer, m_iconPath, target, true);
+        ready = m_image->setSourceFile(renderer, m_iconPath, {.targetSize = target, .mipmap = true});
       }
       m_image->setSize(m_iconPx, m_iconPx);
       m_image->setVisible(ready);
@@ -1196,7 +1196,7 @@ void LauncherPanel::onProviderResultsChanged() {
 
 InputArea* LauncherPanel::initialFocusArea() const { return m_input != nullptr ? m_input->inputArea() : nullptr; }
 
-bool LauncherPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit) {
+bool LauncherPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool /*repeat*/) {
   if (!pressed || preedit || m_closing) {
     return false;
   }

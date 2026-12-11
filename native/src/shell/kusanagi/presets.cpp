@@ -1,6 +1,6 @@
 #include "shell/kusanagi/presets.h"
 
-#include "core/process/process.h"
+#include "system/process.h"
 #include "shell/kusanagi/bar_templates.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "util/file_utils.h"
@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -383,9 +385,110 @@ namespace kusanagi::presets {
     return out.empty() ? "my-look" : out;
   }
 
-  // { kusanagi: 1, kind: "look", name, note, created, look }. Wallpaper and pinned apps stay personal and
-  // aren't included.
-  ojson lookDoc(const std::string& name) {
+  namespace {
+    constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    std::string base64Encode(std::string_view in) {
+      std::string out;
+      out.reserve((in.size() + 2) / 3 * 4);
+      std::size_t i = 0;
+      for (; i + 2 < in.size(); i += 3) {
+        const auto n = (static_cast<std::uint32_t>(static_cast<unsigned char>(in[i])) << 16)
+                       | (static_cast<std::uint32_t>(static_cast<unsigned char>(in[i + 1])) << 8)
+                       | static_cast<unsigned char>(in[i + 2]);
+        out += kB64[(n >> 18) & 63];
+        out += kB64[(n >> 12) & 63];
+        out += kB64[(n >> 6) & 63];
+        out += kB64[n & 63];
+      }
+      if (i < in.size()) {
+        std::uint32_t n = static_cast<std::uint32_t>(static_cast<unsigned char>(in[i])) << 16;
+        if (i + 1 < in.size()) n |= static_cast<std::uint32_t>(static_cast<unsigned char>(in[i + 1])) << 8;
+        out += kB64[(n >> 18) & 63];
+        out += kB64[(n >> 12) & 63];
+        out += i + 1 < in.size() ? kB64[(n >> 6) & 63] : '=';
+        out += '=';
+      }
+      return out;
+    }
+
+    std::string base64Decode(std::string_view in) {
+      int table[256];
+      std::fill(std::begin(table), std::end(table), -1);
+      for (int k = 0; k < 64; ++k) table[static_cast<unsigned char>(kB64[k])] = k;
+      std::string out;
+      out.reserve(in.size() / 4 * 3);
+      std::uint32_t acc = 0;
+      int bits = 0;
+      for (const char c : in) {
+        const int v = table[static_cast<unsigned char>(c)];
+        if (v < 0) continue; // padding, newlines
+        acc = (acc << 6) | static_cast<std::uint32_t>(v);
+        bits += 6;
+        if (bits >= 8) {
+          bits -= 8;
+          out += static_cast<char>((acc >> bits) & 0xFF);
+        }
+      }
+      return out;
+    }
+
+    std::filesystem::path modulesDir() { return std::filesystem::path(FileUtils::configDir()) / "modules"; }
+
+    std::string readWholeFile(const std::filesystem::path& p) {
+      std::ifstream in(p, std::ios::binary);
+      std::stringstream ss;
+      if (in) ss << in.rdbuf();
+      return ss.str();
+    }
+
+    bool validScriptName(std::string_view n) {
+      return !n.empty() && n.size() <= 64 && n.front() != '-' && n.front() != '.'
+             && std::ranges::all_of(n, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; });
+    }
+
+    // Wallpapers bigger than this stay out of look files (they'd be awkward to send).
+    constexpr std::uintmax_t kMaxWallpaperBytes = 24U * 1024U * 1024U;
+  } // namespace
+
+  std::vector<std::string> scriptsUsedBy(const json& look) {
+    std::vector<std::string> names;
+    const auto addName = [&](const std::string& n) {
+      if (validScriptName(n) && std::ranges::find(names, n) == names.end()) names.push_back(n);
+    };
+    std::function<void(const json&)> walk = [&](const json& e) {
+      if (e.is_object()) {
+        if (e.value("type", json()) == "script" && e.contains("name") && e["name"].is_string()) addName(e["name"].get<std::string>());
+        if (e.contains("script") && e["script"].is_string()) addName(e["script"].get<std::string>());
+      }
+      if (e.is_object() || e.is_array()) {
+        for (const auto& v : e) walk(v);
+      }
+    };
+    if (look.is_object() && look.contains("bars")) walk(look["bars"]);
+    // A script's menus come along: kusanagi.togglePanel("user/<name>:main") or panel-toggle user/<name>:main.
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const std::string src = readWholeFile(modulesDir() / (names[i] + ".luau"));
+      for (std::size_t at = src.find("user/"); at != std::string::npos; at = src.find("user/", at + 5)) {
+        const std::size_t end = src.find(':', at + 5);
+        if (end == std::string::npos || end - at > 70) continue;
+        const std::string n = src.substr(at + 5, end - at - 5);
+        if (std::filesystem::exists(modulesDir() / (n + ".luau"))) addName(n);
+      }
+    }
+    return names;
+  }
+
+  std::string currentWallpaperPath() {
+    std::string p = readWholeFile(std::filesystem::path(FileUtils::configDir()) / "wallpaper");
+    while (!p.empty() && (p.back() == '\n' || p.back() == ' ' || p.back() == '\r')) p.pop_back();
+    std::error_code ec;
+    if (p.empty() || !std::filesystem::is_regular_file(p, ec)) return {};
+    return p;
+  }
+
+  // { kusanagi: 1, kind: "look", name, note, created, look, scripts?, wallpaper? }. Pinned apps stay personal.
+  ojson lookDoc(const std::string& name, ExportExtras extras) {
     ojson p = snapshotOrdered(name);
     p.erase("id");
     ojson doc;
@@ -399,14 +502,31 @@ namespace kusanagi::presets {
     char ms[8];
     std::snprintf(ms, sizeof(ms), ".%03dZ", static_cast<int>(millis));
     doc["created"] = nowFormatted("%Y-%m-%dT%H:%M:%S", true) + ms;
+    if (extras.scripts) {
+      const json look = json::parse(p.dump());
+      ojson scripts = ojson::object();
+      for (const auto& n : scriptsUsedBy(look)) {
+        const std::string src = readWholeFile(modulesDir() / (n + ".luau"));
+        if (!src.empty()) scripts[n] = src;
+      }
+      if (!scripts.empty()) doc["scripts"] = std::move(scripts);
+    }
+    if (extras.wallpaper) {
+      const std::string wp = currentWallpaperPath();
+      std::error_code ec;
+      if (!wp.empty() && std::filesystem::file_size(wp, ec) <= kMaxWallpaperBytes && !ec) {
+        doc["wallpaper"] = {{"name", std::filesystem::path(wp).filename().string()}, {"data", base64Encode(readWholeFile(wp))}};
+      }
+    }
     doc["look"] = std::move(p);
     return doc;
   }
 
-  std::string exportLook(std::string name, bool toClipboard) {
+  std::string exportLook(std::string name, bool toClipboard, ExportExtras extras) {
     name = trim(name);
     if (name.empty()) name = "My look";
-    const std::string text = lookDoc(name).dump(2);
+    if (toClipboard) extras.wallpaper = false;
+    const std::string text = lookDoc(name, extras).dump(2);
     if (toClipboard) {
       (void)process::runAsync(std::vector<std::string>{"sh", "-c", "printf '%s' \"$1\" | wl-copy", "sh", text});
       return "clipboard";
@@ -436,8 +556,50 @@ namespace kusanagi::presets {
     look["note"] = pick("note", "imported");
     look["id"] = "user:" + (look["name"].is_string() ? look["name"].get<std::string>() : look["name"].dump());
     r.commands = commandsIn(look);
+    if (d.contains("scripts") && d["scripts"].is_object()) {
+      for (const auto& [n, src] : d["scripts"].items()) {
+        if (validScriptName(n) && src.is_string()) r.scripts.emplace_back(n, src.get<std::string>());
+      }
+    }
+    if (d.contains("wallpaper") && d["wallpaper"].is_object()) {
+      std::string n = std::filesystem::path(d["wallpaper"].value("name", "wallpaper")).filename().string();
+      if (n.empty() || n.front() == '.') n = "wallpaper" + n;
+      std::ranges::replace(n, ' ', '-');
+      const json data = d["wallpaper"].value("data", json());
+      if (data.is_string()) {
+        r.wallpaperName = n;
+        r.wallpaperBytes = base64Decode(data.get<std::string>());
+      }
+    }
     r.look = std::move(look);
     return r;
+  }
+
+  std::string installExtras(const ReadResult& r, bool scripts, bool wallpaper) {
+    if (scripts) {
+      std::error_code ec;
+      std::filesystem::create_directories(modulesDir(), ec);
+      for (const auto& [n, src] : r.scripts) {
+        const auto file = modulesDir() / (n + ".luau");
+        if (std::filesystem::exists(file)) {
+          if (readWholeFile(file) == src) continue;
+          std::filesystem::rename(file, file.string() + ".bak", ec);
+        }
+        writeTextFile(file, src);
+      }
+    }
+    if (!wallpaper || r.wallpaperBytes.empty()) return {};
+    const char* home = std::getenv("HOME");
+    const char* data = std::getenv("XDG_DATA_HOME");
+    const std::filesystem::path dir = (data != nullptr && *data != '\0' ? std::filesystem::path(data)
+                                                                         : std::filesystem::path(home != nullptr ? home : "") / ".local/share")
+                                      / "kusanagi" / "wallpapers";
+    const auto file = dir / (slug(r.look.value("name", "look")) + "-" + r.wallpaperName);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(file, std::ios::binary);
+    out.write(r.wallpaperBytes.data(), static_cast<std::streamsize>(r.wallpaperBytes.size()));
+    return out ? file.string() : std::string();
   }
 
   ReadResult readLookFile(std::string_view pathIn) {
@@ -527,16 +689,28 @@ namespace kusanagi::presets {
     // Import applies and keeps a look file, but refuses one that runs commands. Those go through the presets
     // settings page, which shows the commands before anything happens.
     if (action == "export" || action == "exportLook") {
-      exportLook(arg, false);
-      return looksDir() + "/" + slug(arg) + ".kusanagi\n";
+      // export <name> [--wallpaper] [--no-scripts]
+      ExportExtras extras;
+      std::string name;
+      std::istringstream words(arg);
+      for (std::string w; words >> w;) {
+        if (w == "--wallpaper") extras.wallpaper = true;
+        else if (w == "--no-scripts") extras.scripts = false;
+        else name += (name.empty() ? "" : " ") + w;
+      }
+      const std::string path = exportLook(name, false, extras);
+      return path.empty() ? std::string("error: couldn't write the look file\n") : path + "\n";
     }
     if (action == "import" || action == "importLook") {
       const ReadResult r = readLookFile(arg);
       if (!r.error.empty()) return r.error + "\n";
       if (!r.commands.empty()) return "this look runs commands — open Settings → Presets → Share a look to review it\n";
+      if (!r.scripts.empty()) return "this look brings scripts (code) — open Settings → Presets → Share a look to review them\n";
       keep(r.look);
       apply(r.look);
-      return "applied " + r.look.value("name", "") + "\n";
+      const std::string wp = installExtras(r, false, true);
+      if (!wp.empty()) (void)process::runAsync(std::vector<std::string>{"kusanagi", "wallpaper", wp});
+      return "applied " + r.look.value("name", "") + (wp.empty() ? "" : " (with its wallpaper)") + "\n";
     }
     return "error: unknown action (apply <name> | next | list | export <name> | import <file>)\n";
   }

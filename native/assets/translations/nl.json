@@ -909,7 +909,6 @@
         },
         "picker": {
           "empty": "Geen widgets gevonden",
-          "instance-description": "Benoemde widget voor type \"{type}\"",
           "instance-toggle": "Benoemde widget",
           "placeholder": "Widgets zoeken..."
         },
@@ -921,9 +920,6 @@
         "settings": {
           "empty": "Geen instellingen komen overeen met de huidige filters.",
           "groups": {
-            "grouping": "Groepering",
-            "presentation": "Presentatie",
-            "runtime": "Runtime",
             "widget": "Widget"
           }
         }
@@ -977,7 +973,6 @@
         "name-label": "Naam",
         "name-placeholder": "inactiviteit-gedrag",
         "resume-command-label": "Hervattingsopdracht",
-        "resume-command-placeholder": "",
         "summary": "{name} · {seconds}s",
         "summary-disabled-timeout": "{name} · time-out uitgeschakeld",
         "timeout-label": "Time-out in seconden",
@@ -1917,8 +1912,7 @@
           "label": "Agenda-accounts"
         },
         "calendar-edit": {
-          "button": "Bewerken",
-          "description": "Werk dit agenda-account bij"
+          "button": "Bewerken"
         },
         "calendar-refresh-interval": {
           "description": "Hoe vaak agenda-evenementen moeten worden gesynchroniseerd (minuten)",

@@ -9,6 +9,7 @@
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
 #include "render/core/renderer.h"
+#include "render/scene/input_dispatcher.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "ui/builders.h"
 #include "ui/controls/box.h"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <wayland-client-protocol.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace kusanagi::sp {
 
@@ -173,6 +175,38 @@ namespace kusanagi::sp {
   } // namespace
 
   Item::Item() = default;
+
+  void Item::keyboard(std::function<void()> activate, std::function<void(int)> step) {
+    setFocusable(true);
+    setOnKeyDown([this, activate = std::move(activate), step = std::move(step)](const KeyData& k) {
+      if (!k.pressed || k.preedit || !m_enabled) return;
+      if (activate && (k.sym == XKB_KEY_Return || k.sym == XKB_KEY_KP_Enter || k.sym == XKB_KEY_space)) {
+        activate();
+      } else if (step && (k.sym == XKB_KEY_Left || k.sym == XKB_KEY_Right)) {
+        step(k.sym == XKB_KEY_Left ? -1 : 1);
+      }
+    });
+    setOnFocusGain([this]() { showRing(InputDispatcher::keyboardModality()); });
+    setOnKeyboardModalityChange([this]() { showRing(focused() && InputDispatcher::keyboardModality()); });
+    setOnFocusLoss([this]() { showRing(false); });
+  }
+
+  void Item::showRing(bool on) {
+    if (on && m_focusRing == nullptr) {
+      m_focusRing = addBox(*this);
+      m_focusRing->setParticipatesInLayout(false);
+    }
+    if (m_focusRing == nullptr) return;
+    m_focusRing->setVisible(on);
+    if (!on) return;
+    auto* ring = static_cast<Box*>(m_focusRing);
+    ring->setPosition(-3.0F, -3.0F);
+    ring->setSize(width() + 6.0F, height() + 6.0F);
+    ring->setRadius(std::min(12.0F, (height() + 6.0F) / 2.0F));
+    ring->setFill(ColorSpec{});
+    ring->setBorder(accent(), 2.0F);
+    markPaintDirty();
+  }
 
   Item* Item::showIf(std::function<bool()> pred) {
     m_showIf = std::move(pred);
@@ -385,22 +419,17 @@ namespace kusanagi::sp {
   // Group
 
   Group::Group(std::string title, std::string hint, char32_t icon) : m_title(std::move(title)), m_hint(std::move(hint)) {
+    // The card goes first so the title drawn inside it stays on top.
+    m_card = addBox(*this);
     if (!m_title.empty()) {
-      if (icon != 0) {
-        m_iconTile = addBox(*this);
-        m_iconTile->setFill(accent(0.14F));
-        m_iconTile->setRadius(9.0F);
-        m_iconTile->setSize(28.0F, 28.0F);
-        m_icon = addLabel(*this, makeIcon(icon, 15.0F, accent()));
-      }
-      m_titleLabel = addLabel(*this, makeText(m_title, 14.0F, true));
+      if (icon != 0) m_icon = addLabel(*this, makeIcon(icon, 16.0F, accent()));
+      m_titleLabel = addLabel(*this, makeText(m_title, 13.0F, true));
       m_titleLabel->setMaxLines(1);
       if (!m_hint.empty()) {
         m_hintLabel = addLabel(*this, makeText(m_hint, 11.0F, false, dim()));
         m_hintLabel->setMaxLines(0);
       }
     }
-    m_card = addBox(*this);
     m_body = static_cast<Column*>(Node::addChild(std::make_unique<Column>(14.0F)));
   }
 
@@ -435,38 +464,75 @@ namespace kusanagi::sp {
 
   float Group::place(Renderer& renderer, float width) {
     width = widthFor(width);
-    float y = 0.0F;
+    constexpr float kPad = 18.0F;
+    float y = kPad;
     if (m_titleLabel != nullptr) {
-      const float textX = m_iconTile != nullptr ? 38.0F : 0.0F;
+      float textX = kPad;
+      if (m_icon != nullptr) {
+        m_icon->measure(renderer);
+        textX += m_icon->width() + 10.0F;
+      }
+      m_titleLabel->setMaxWidth(std::max(1.0F, width - textX - kPad));
       m_titleLabel->measure(renderer);
       float colH = m_titleLabel->height();
       if (m_hintLabel != nullptr && !m_hint.empty()) {
-        m_hintLabel->setMaxWidth(std::max(1.0F, width - textX));
+        m_hintLabel->setMaxWidth(std::max(1.0F, width - textX - kPad));
         m_hintLabel->measure(renderer);
-        colH += 2.0F + m_hintLabel->height();
+        colH += 3.0F + m_hintLabel->height();
       }
-      const float rowH = std::max(m_iconTile != nullptr ? 28.0F : 0.0F, colH);
-      if (m_iconTile != nullptr) {
-        const float ty = std::round((rowH - 28.0F) / 2.0F);
-        m_iconTile->setPosition(0.0F, ty);
-        m_icon->measure(renderer);
-        m_icon->setPosition(std::round((28.0F - m_icon->width()) / 2.0F), ty + std::round((28.0F - m_icon->height()) / 2.0F));
-      }
-      const float cy = std::round((rowH - colH) / 2.0F);
-      m_titleLabel->setPosition(textX, cy);
-      if (m_hintLabel != nullptr && !m_hint.empty()) m_hintLabel->setPosition(textX, cy + m_titleLabel->height() + 2.0F);
-      y = rowH + 10.0F;
+      m_titleLabel->setPosition(textX, y);
+      if (m_icon != nullptr) m_icon->setPosition(kPad, y + std::round((m_titleLabel->height() - m_icon->height()) / 2.0F));
+      if (m_hintLabel != nullptr && !m_hint.empty()) m_hintLabel->setPosition(textX, y + m_titleLabel->height() + 3.0F);
+      y += colH + 16.0F;
     }
-    const float bodyH = m_body->place(renderer, std::max(1.0F, width - 36.0F));
-    m_body->setPosition(18.0F, y + 16.0F);
-    m_card->setPosition(0.0F, y);
-    m_card->setSize(width, bodyH + 32.0F);
-    m_card->setRadius(std::max(10.0F, kusanagi::radius() - 2.0F));
-    m_card->setFill(textA(0.035F));
-    m_card->setBorder(textA(0.045F), kusanagi::surfaceBorderWidth() > 0.0F ? 1.0F : 0.0F);
-    const float h = y + bodyH + 32.0F;
+    const bool empty = std::ranges::none_of(m_body->items(), [](const Item* i) { return i->shown(); });
+    const float bodyH = empty ? 0.0F : m_body->place(renderer, std::max(1.0F, width - 2.0F * kPad));
+    m_body->setPosition(kPad, y);
+    m_body->setVisible(!empty);
+    const float h = std::max(m_minH, empty && m_titleLabel != nullptr ? y - 16.0F + kPad : y + bodyH + kPad);
+    m_card->setPosition(0.0F, 0.0F);
+    m_card->setSize(width, h);
+    m_card->setRadius(cardRadius());
+    m_card->setFill(textA(0.03F));
+    m_card->setBorder(outline(), 1.0F);
     setSize(width, h);
     return h;
+  }
+
+  float cardRadius() { return std::clamp(std::round(kusanagi::radius() * 0.6F), 3.0F, 12.0F); }
+
+  float Grid::place(Renderer& renderer, float width) {
+    width = widthFor(width);
+    std::vector<Item*> shown;
+    for (Item* i : items()) {
+      i->setVisible(i->shown());
+      if (i->shown()) shown.push_back(i);
+    }
+    int cols = std::max(1, m_columns);
+    while (cols > 1 && m_minColumn > 0.0F && (width - m_spacing * static_cast<float>(cols - 1)) / static_cast<float>(cols) < m_minColumn) {
+      --cols;
+    }
+    const float colW = std::floor((width - m_spacing * static_cast<float>(cols - 1)) / static_cast<float>(cols));
+    float y = 0.0F;
+    for (std::size_t row = 0; row < shown.size(); row += static_cast<std::size_t>(cols)) {
+      const std::size_t end = std::min(shown.size(), row + static_cast<std::size_t>(cols));
+      float rowH = 0.0F;
+      for (std::size_t i = row; i < end; ++i) {
+        if (auto* g = dynamic_cast<Group*>(shown[i])) g->setMinHeight(0.0F);
+        rowH = std::max(rowH, shown[i]->place(renderer, colW));
+      }
+      for (std::size_t i = row; i < end; ++i) {
+        if (auto* g = dynamic_cast<Group*>(shown[i]); g != nullptr && g->height() < rowH) {
+          g->setMinHeight(rowH);
+          g->place(renderer, colW);
+        }
+        shown[i]->setPosition(static_cast<float>(i - row) * (colW + m_spacing), y);
+      }
+      y += rowH + m_spacing;
+    }
+    if (!shown.empty()) y -= m_spacing;
+    setSize(width, y);
+    return y;
   }
 
   // Fold
@@ -646,6 +712,12 @@ namespace kusanagi::sp {
       apply(next, true);
       m_binding.set(next);
     });
+    auto set = [this](bool next) {
+      if (next == m_on) return;
+      apply(next, true);
+      m_binding.set(next);
+    };
+    keyboard([this, set]() { set(!m_on); }, [set](int d) { set(d > 0); });
     apply(truthy(m_binding.get()), false);
   }
 
@@ -731,6 +803,8 @@ namespace kusanagi::sp {
       moveTo(std::clamp(m_value - steps * m_opts.step, 0.0F, 1.0F));
       return true;
     });
+    keyboard(m_opts.onIconClicked ? std::function<void()>([this]() { m_opts.onIconClicked(); }) : std::function<void()>{},
+             [this](int d) { moveTo(std::clamp(m_value + static_cast<float>(d) * m_opts.step, 0.0F, 1.0F)); });
     m_value = std::clamp(m_opts.toUnit ? m_opts.toUnit(m_binding.get()) : 0.0F, 0.0F, 1.0F);
     m_valueText->setText(m_opts.text ? m_opts.text(m_binding.get()) : "");
   }
@@ -839,6 +913,14 @@ namespace kusanagi::sp {
       m_cells.push_back(cell);
     }
     m_index = indexOf(m_binding.get());
+    auto pick = [this](int i) {
+      if (m_options.empty()) return;
+      i = std::clamp(i, 0, static_cast<int>(m_options.size()) - 1);
+      m_binding.set(m_options[static_cast<std::size_t>(i)].value);
+      sync();
+    };
+    keyboard([this, pick]() { pick((m_index + 1) % std::max<int>(1, static_cast<int>(m_options.size()))); },
+             [this, pick](int d) { pick(m_index + d); });
     restyle(false);
   }
 
@@ -854,7 +936,7 @@ namespace kusanagi::sp {
       Cell& cell = m_cells[i];
       const bool on = static_cast<int>(i) == m_index;
       const ColorSpec c = on ? bgPanel() : cell.area->hovered() ? textA(1.0F) : dim();
-      if (cell.label->fontWeight() != (on ? FontWeight::Bold : FontWeight::Normal)) {
+      if (cell.label->font().weight != (on ? FontWeight::Bold : FontWeight::Normal)) {
         cell.label->setFontWeight(on ? FontWeight::Bold : FontWeight::Normal);
         requestLayout();
       }
@@ -945,6 +1027,9 @@ namespace kusanagi::sp {
     setOnClick([this](const PointerData&) {
       if (m_enabled && m_onClick) m_onClick();
     });
+    keyboard([this]() {
+      if (m_enabled && m_onClick) m_onClick();
+    });
     pressFeedback(*this, 0.9F);
     restyle(false);
   }
@@ -1005,6 +1090,7 @@ namespace kusanagi::sp {
       m_binding.set(json(static_cast<double>(std::min(m_opts.to, current() + m_opts.step)) * m_opts.scale));
       sync();
     }, 28.0F)));
+    // The − and + buttons take Tab focus themselves (Enter presses them).
     sync();
   }
 
@@ -1041,6 +1127,9 @@ namespace kusanagi::sp {
     setOnEnter([this](const PointerData&) { restyle(true); });
     setOnLeave([this]() { restyle(true); });
     setOnClick([this](const PointerData&) {
+      if (m_onClick) m_onClick();
+    });
+    keyboard([this]() {
       if (m_onClick) m_onClick();
     });
     pressFeedback(*this, 0.94F);
@@ -1246,6 +1335,9 @@ namespace kusanagi::sp {
     setOnEnter([this](const PointerData&) { tweenScale(*this, 1.12F, 160, 1.70158F); });
     setOnLeave([this]() { tweenScale(*this, 1.0F, 160, 1.70158F); });
     setOnClick([this](const PointerData&) {
+      if (m_onClick) m_onClick();
+    });
+    keyboard([this]() {
       if (m_onClick) m_onClick();
     });
     sync();

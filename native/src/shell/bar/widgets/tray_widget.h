@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -21,6 +22,8 @@ class Image;
 class InputArea;
 class Glyph;
 class Box;
+
+enum class TrayIconType : std::uint8_t { Default, Desktop, Symbolic };
 
 class TrayWidget : public Widget {
 public:
@@ -43,10 +46,20 @@ public:
     // The normalised bar module spec from config/kusanagi_import.cpp. When set, the tray is drawn
     // as a Kusanagi module (its box, padding, gap, inset, caps, icon size, spacing and hover).
     std::string kusanagiSpec;
+    // Shared tray settings (Settings, the tray drawer). The Kusanagi tray draws from kusanagiSpec instead.
+    bool colorizeIcons = false;
+    std::string glyph;
+    GlyphPosition glyphPosition = GlyphPosition::Before;
+    bool peek = false;
+    int peekDelayMs = kBarRevealDelayMs;
+    std::vector<std::string> iconOverrideBlacklist;
+    TrayIconType iconType = TrayIconType::Default;
+    double drawerBackgroundOpacity = 1.0;
   };
 
   TrayWidget(ConfigService& config, TrayService* tray, Options options);
   ~TrayWidget() override;
+  void setColorizeIcons(bool /*enabled*/) {}
 
   void setHoverOverlayParent(Node* node) noexcept { m_hoverOverlayParent = node; }
   void setCapsuleCross(float cross) noexcept { m_capsuleCross = cross; }

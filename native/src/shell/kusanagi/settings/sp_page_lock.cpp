@@ -2,7 +2,7 @@
 // the polkit password prompt.
 
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "shell/kusanagi/kusanagi_ipc.h"
 #include "shell/kusanagi/settings/sp_kit.h"
 #include "shell/kusanagi/settings/sp_pages.h"

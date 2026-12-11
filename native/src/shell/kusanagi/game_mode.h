@@ -42,6 +42,7 @@ public:
 private:
   void effects(bool on);
   void readMangoDefaults();
+  bool m_compositorOptionsSent = false;
 
   CompositorPlatform& m_platform;
   bool m_active = false;

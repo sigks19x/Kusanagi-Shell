@@ -10,5 +10,4 @@ struct TrayWidgetDefinitionContext {
   float inlineEntryGap = Style::spaceXs;
 };
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<TrayWidget::Options, TrayWidgetDefinitionContext>&
-trayWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<TrayWidget::Options, TrayWidgetDefinitionContext>& trayWidgetDefinition();

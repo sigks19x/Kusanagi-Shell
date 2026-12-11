@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased (1.0)
+
+The 1.0 release: build your own bar, share your whole setup, and a desktop made to pair with
+[s9wm](https://github.com/sigks19x/s9wm).
+
+New:
+
+- **Your own bar in Luau.** Widgets, menus and whole bars are single `.luau` files in
+  `~/.config/kusanagi/modules/`. They reload on save and show their errors in place. Includes
+  `kusanagi script new|list|examples|editor|docs|log`, six examples, editor type definitions
+  (`kusanagi.d.luau`), a Scripts page in Settings, a guide and an API reference. The API is
+  stable for all of 1.x.
+- **Share your setup in one file.** `kusanagi look export <name> [--wallpaper]` writes colours,
+  bar layout, the scripts your bars use and optionally the wallpaper into one `.kusanagi` file;
+  `kusanagi look import` applies it.
+- **Your palette in more apps:** GTK 3/4, Qt, KDE apps, Firefox, LibreWolf, VS Code, Neovim, Helix,
+  Emacs, btop, cava, Starship and s9wm window borders (Settings → Appearance → Other apps).
+- **s9wm support:** detected by name everywhere, gaps and borders applied live, game mode hands
+  effects to s9wm, and a Variable refresh rate switch in Settings → Game mode.
+- Redesigned Settings: header bar, grouped sidebar, an Overview page, a live theme preview and a
+  bar editor with a live preview.
+- Size & readability: one slider for the bar and popups, plus high contrast.
+- Keyboard navigation in every panel and Settings page.
+- Safe mode: if the shell keeps crashing it restarts without scripts and says why; the last
+  working settings are kept as `settings.json.last-good`.
+- Shell completions: `kusanagi completions zsh|bash|fish`.
+
+Faster:
+
+- Panels are prepared in the background after startup, so the first open is as quick as the
+  rest (launcher 105 → 4 ms). Turn off with Settings → Appearance → Instant open.
+- Wallpapers are cropped to what's visible before upload: a wide panorama uses a third less
+  video memory.
+- Script widgets pause while their screen is off or under a fullscreen window.
+- Opaque bars tell the compositor what they cover.
+- The EGL vendor is picked once at startup, and the binary is built with LTO.
+
+Fixed:
+
+- Turning off Mango window colours under s9wm no longer deletes s9wm's `kusanagi.conf`.
+
 ## 0.3.1 (2026-10-16)
 
 New:

@@ -8,7 +8,7 @@
 #include "system/system_monitor_service.h"
 #include "ui/builders.h"
 #include "ui/controls/box.h"
-#include "ui/controls/graph.h"
+#include "shell/visuals/graph.h"
 #include "ui/controls/label.h"
 
 #include <algorithm>

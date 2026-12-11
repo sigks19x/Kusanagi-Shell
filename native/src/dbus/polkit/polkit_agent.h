@@ -21,7 +21,6 @@ struct PolkitRequest {
   std::string message;
   std::string iconName;
   std::string cookie;
-  bool isInternal = false;
   std::vector<PolkitRequestIdentity> identities;
 };
 
@@ -48,23 +47,21 @@ public:
   // Restarts the conversation. Unix groups can't be picked.
   void selectIdentity(std::size_t index);
 
-  void markNextRequestInternal();
-
   void addPollFds(std::vector<pollfd>& fds) const;
-  [[nodiscard]] int pollTimeoutMs() const;
+  int pollTimeoutMs() const;
   void dispatch(const std::vector<pollfd>& fds, std::size_t startIdx);
 
-  [[nodiscard]] bool hasPendingRequest() const noexcept;
-  [[nodiscard]] PolkitRequest pendingRequest() const;
-  [[nodiscard]] bool isResponseRequired() const noexcept;
-  [[nodiscard]] bool responseVisible() const noexcept;
-  [[nodiscard]] std::string inputPrompt() const;
-  [[nodiscard]] std::string supplementaryMessage() const;
-  [[nodiscard]] bool supplementaryIsError() const noexcept;
+  bool hasPendingRequest() const noexcept;
+  PolkitRequest pendingRequest() const;
+  bool isResponseRequired() const noexcept;
+  bool responseVisible() const noexcept;
+  std::string inputPrompt() const;
+  std::string supplementaryMessage() const;
+  bool supplementaryIsError() const noexcept;
   // Index into pendingRequest().identities of the identity being authenticated.
-  [[nodiscard]] std::size_t selectedIdentity() const noexcept;
+  std::size_t selectedIdentity() const noexcept;
   // Number of wrong responses. The conversation restarts after each one, so a UI can watch this to react.
-  [[nodiscard]] std::uint32_t failureCount() const noexcept;
+  std::uint32_t failureCount() const noexcept;
 
 private:
   struct Impl;

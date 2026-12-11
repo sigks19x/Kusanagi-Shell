@@ -3,7 +3,7 @@
 #include "compositors/compositor_detect.h"
 #include "core/deferred_call.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "core/timer_manager.h"
 #include "shell/kusanagi/kusanagi_style.h"
 
@@ -68,18 +68,46 @@ namespace kusanagi::wm {
 
     void run(const std::vector<std::string>& argv) { (void)process::runAsync(argv); }
 
-    // The config's own gappih, gappoh and borderpx (config.conf, then rice.conf).
+    // Mango and s9wm (its fork) name the same options differently, and each rejects the other's names. Both report
+    // the same version, so the user's own config decides: s9wm's parser refuses the old names, so a config that
+    // uses the new ones belongs to s9wm.
+    struct MangoKeys {
+      const char* gapInH;
+      const char* gapInV;
+      const char* gapOutH;
+      const char* gapOutV;
+      const char* border;
+    };
+    constexpr MangoKeys kMangoKeys{"gappih", "gappiv", "gappoh", "gappov", "borderpx"};
+    constexpr MangoKeys kS9wmKeys{
+        "gap_inner_horizontal", "gap_inner_vertical", "gap_outer_horizontal", "gap_outer_vertical", "border_px"};
+
+    const MangoKeys& mangoKeys() {
+      static const MangoKeys* keys = [] {
+        static const std::regex s9wm("^\\s*(gap_(inner|outer)_(horizontal|vertical)|border_px)\\s*=");
+        for (const std::string& file : {std::string("/") + std::string(compositors::mangoConfigDir()) + "/config.conf", std::string("/") + std::string(compositors::mangoConfigDir()) + "/rice.conf"}) {
+          std::ifstream in(configHome() + file);
+          for (std::string s; std::getline(in, s);) {
+            if (std::regex_search(s, s9wm)) return &kS9wmKeys;
+          }
+        }
+        return &kMangoKeys;
+      }();
+      return *keys;
+    }
+
+    // The config's own inner gap, outer gap and border width (config.conf, then rice.conf), in either naming.
     void readMangoLayout() {
-      static const std::regex line("^(gappih|gappoh|borderpx)=(\\d+)");
+      static const std::regex line("^(gappih|gappoh|borderpx|gap_inner_horizontal|gap_outer_horizontal|border_px)=(\\d+)");
       Layout& l = state().layout;
-      for (const char* file : {"/mango/config.conf", "/mango/rice.conf"}) {
+      for (const std::string& file : {std::string("/") + std::string(compositors::mangoConfigDir()) + "/config.conf", std::string("/") + std::string(compositors::mangoConfigDir()) + "/rice.conf"}) {
         std::ifstream in(configHome() + file);
         for (std::string s; std::getline(in, s);) {
           std::smatch m;
           if (!std::regex_search(s, m, line)) continue;
           const int v = std::stoi(m[2].str());
-          if (m[1] == "gappih") l.gapsIn = v;
-          else if (m[1] == "gappoh") l.gapsOut = v;
+          if (m[1] == "gappih" || m[1] == "gap_inner_horizontal") l.gapsIn = v;
+          else if (m[1] == "gappoh" || m[1] == "gap_outer_horizontal") l.gapsOut = v;
           else l.border = v;
         }
       }
@@ -136,9 +164,13 @@ namespace kusanagi::wm {
       const std::string o = std::to_string(std::max(0, gapsOut));
       const std::string b = std::to_string(std::max(0, border));
       if (kind() == Kind::Mango) {
+        const MangoKeys& k = mangoKeys();
+        const auto set = [](const char* key, const std::string& value) {
+          return std::string(compositors::mangoIpcTool()) + " dispatch setoption," + key + "," + value;
+        };
         run({"sh", "-c",
-             "mmsg dispatch setoption,gappih," + i + "; mmsg dispatch setoption,gappiv," + i + "; mmsg dispatch setoption,gappoh," + o
-                 + "; mmsg dispatch setoption,gappov," + o + "; mmsg dispatch setoption,borderpx," + b});
+             set(k.gapInH, i) + "; " + set(k.gapInV, i) + "; " + set(k.gapOutH, o) + "; " + set(k.gapOutV, o) + "; "
+                 + set(k.border, b)});
       } else if (kind() == Kind::Sway) {
         // Tiled windows only: floating ones keep their own borders (sway's default_floating_border).
         const std::string style = borderStyle.empty() ? "pixel" : borderStyle;
@@ -161,9 +193,11 @@ namespace kusanagi::wm {
       const std::filesystem::path path = home() + "/.config/kusanagi/mango.conf";
       std::string want;
       if (w.override) {
+        const MangoKeys& k = mangoKeys();
+        const auto line = [](const char* key, int value) { return std::string(key) + "=" + std::to_string(value) + "\n"; };
         want = "# written by Kusanagi (Settings → Display → Windows) — turn the override off there to drop it\n"
-               "gappih=" + std::to_string(w.gapsIn) + "\ngappiv=" + std::to_string(w.gapsIn) + "\ngappoh=" + std::to_string(w.gapsOut)
-               + "\ngappov=" + std::to_string(w.gapsOut) + "\nborderpx=" + std::to_string(w.border) + "\n";
+               + line(k.gapInH, w.gapsIn) + line(k.gapInV, w.gapsIn) + line(k.gapOutH, w.gapsOut)
+               + line(k.gapOutV, w.gapsOut) + line(k.border, w.border);
       }
       std::string have;
       {
@@ -216,7 +250,7 @@ namespace kusanagi::wm {
 
   std::string name() {
     switch (kind()) {
-    case Kind::Mango: return "MangoWM";
+    case Kind::Mango: return compositors::isS9wm() ? "s9wm" : "MangoWM";
     case Kind::Hyprland: return "Hyprland";
     case Kind::Niri: return "niri";
     case Kind::Sway: return "sway";
@@ -229,7 +263,7 @@ namespace kusanagi::wm {
 
   std::string configFile() {
     switch (kind()) {
-    case Kind::Mango: return configHome() + "/mango/config.conf";
+    case Kind::Mango: return configHome() + "/" + std::string(compositors::mangoConfigDir()) + "/config.conf";
     case Kind::Hyprland: return configHome() + (hyprLua() ? "/hypr/hyprland.lua" : "/hypr/hyprland.conf");
     case Kind::Niri: return configHome() + "/niri/config.kdl";
     case Kind::Sway: return configHome() + "/sway/config";
@@ -240,7 +274,7 @@ namespace kusanagi::wm {
 
   std::vector<std::string> monitorsCommand() {
     switch (kind()) {
-    case Kind::Mango: return {"mmsg", "get", "all-monitors"};
+    case Kind::Mango: return {std::string(compositors::mangoIpcTool()), "get", "all-monitors"};
     case Kind::Hyprland: return {"hyprctl", "monitors", "-j"};
     case Kind::Niri: return {"niri", "msg", "-j", "outputs"};
     case Kind::Sway: return {"swaymsg", "-r", "-t", "get_outputs"};

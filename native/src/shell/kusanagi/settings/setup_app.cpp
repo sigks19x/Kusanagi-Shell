@@ -138,7 +138,7 @@ namespace kusanagi {
       float place(Renderer& renderer, float width) override {
         if (!m_loaded) {
           m_loaded = true;
-          (void)m_image->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), static_cast<int>(m_size * 2.0F), true);
+          (void)m_image->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), {.targetSize = static_cast<int>(m_size * 2.0F), .mipmap = true});
         }
         m_image->setSize(m_size, m_size);
         setSize(widthFor(width), m_size);
@@ -601,7 +601,7 @@ namespace kusanagi {
     const float rowH = std::max(36.0F, colH);
     if (!m_logoLoaded) {
       m_logoLoaded = true;
-      (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), 72, true);
+      (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), {.targetSize = 72, .mipmap = true});
     }
     m_logo->setSize(36.0F, 36.0F);
     m_logo->setPosition(22.0F, 26.0F); // Matches the classic look: top-aligned, not centred.

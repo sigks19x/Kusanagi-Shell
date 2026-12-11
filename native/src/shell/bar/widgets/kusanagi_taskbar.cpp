@@ -1,3 +1,4 @@
+#include "shell/wayland/foreign_toplevels.h"
 #include "shell/bar/widgets/kusanagi_taskbar.h"
 
 #include "compositors/compositor_platform.h"
@@ -177,7 +178,7 @@ bool KusanagiTaskbar::sync(Renderer& renderer, const Look& look, AnimationManage
   // Open windows, in the order they appeared.
   m_windows.clear();
   if (m_platform != nullptr) {
-    m_platform->wayland().visitWlrToplevels([this](const WlrToplevelSnapshot& t) {
+    m_platform->foreignToplevels().visitWlrToplevels([this](const WlrToplevelSnapshot& t) {
       m_windows.push_back(Window{.handle = t.handle, .title = t.title, .appId = t.appId, .activated = t.activated, .order = t.order});
     });
   }
@@ -251,7 +252,7 @@ bool KusanagiTaskbar::sync(Renderer& renderer, const Look& look, AnimationManage
     const std::string path = iconOf(it.app, iconPx);
     if (path != it.iconPath) {
       it.iconPath = path;
-      if (!path.empty()) (void)it.icon->setSourceFile(renderer, path, iconPx * 2, true);
+      if (!path.empty()) (void)it.icon->setSourceFile(renderer, path, {.targetSize = iconPx * 2, .mipmap = true});
     }
     const bool hasIcon = !it.iconPath.empty();
     it.icon->setVisible(hasIcon);

@@ -20,7 +20,10 @@
 #include "ui/controls/scroll_view.h"
 #include "ui/popup_chrome.h"
 #include "ui/style.h"
-#include "wayland/layer_surface.h"
+#include "render/core/image_decoder.h"
+#include "render/core/texture_manager.h"
+#include "shell/wayland/layer_surface.h"
+#include "shell/wayland/layer_shell.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -252,8 +255,8 @@ namespace {
     return placement;
   }
 
-  ShellConfig::ShadowConfig popupShadowConfig(ConfigService* config) {
-    return config != nullptr ? config->config().shell.shadow : ShellConfig::ShadowConfig{};
+  ShadowStyle popupShadowConfig(ConfigService* config) {
+    return config != nullptr ? config->config().shell.shadow : ShadowStyle{};
   }
 
 } // namespace
@@ -854,7 +857,7 @@ void TrayMenu::ensureSurface() {
   } else {
     // Fall back to the surface under the pointer (the tray drawer panel).
     wl_surface* pointerSurface = m_wayland->lastPointerSurface();
-    auto* layer = m_wayland->layerSurfaceFor(pointerSurface);
+    auto* layer = m_wayland->extension<LayerShell>().layerSurfaceFor(pointerSurface);
     wl_output* output = m_wayland->lastPointerOutput();
     if (layer == nullptr || output == nullptr || !m_wayland->hasPointerPosition()) {
       kLog.debug("tray menu: no anchor (icon={}, pointer surface={})", icon != nullptr, layer != nullptr);
@@ -862,7 +865,7 @@ void TrayMenu::ensureSurface() {
     }
     const auto bar = resolveTrayBarConfig(m_config, m_wayland, output);
     parent = std::make_pair(
-        LayerPopupParentContext{.surface = pointerSurface, .layerSurface = layer, .output = output},
+        LayerPopupParentContext{.surface = pointerSurface, .attach = LayerShell::popupAttach(layer), .output = output},
         bar.has_value() ? bar->position : std::string("top")
     );
     iconCx = static_cast<float>(m_wayland->lastPointerX());
@@ -916,8 +919,7 @@ void TrayMenu::ensureSurface() {
   // tearing the popup down. Skip xdg_popup_grab when we'll be using
   // focus_grab; outside-click dismissal is handled by the focus grab's
   // `cleared` event instead.
-  auto* grabService = m_wayland->focusGrabService();
-  const bool useFocusGrab = grabService != nullptr && grabService->available();
+  const bool useFocusGrab = m_wayland->extension<FocusGrabService>().available();
   const std::uint32_t serial = m_wayland->lastInputSerial();
   const float cardH = static_cast<float>(surfaceHeightPx()) - kPadTop - kPadBottom;
   auto popupConfig = popupConfigFor(cardH);
@@ -929,17 +931,21 @@ void TrayMenu::ensureSurface() {
   // could not reach it. Flip a None parent to OnDemand before the popup maps; a
   // parent that already takes keyboard (the tray drawer panel) is left alone. The
   // focus-grab path carries keyboard itself, so only the plain grab path needs it.
-  const LayerSurface* parentOwner = m_wayland->layerSurfaceOwnerFor(ctx.surface);
-  if (popupConfig.grab && parentOwner != nullptr && parentOwner->keyboardInteractivity() == LayerShellKeyboard::None) {
-    m_keyboardBarLayerSurface = ctx.layerSurface;
+  const LayerSurface* parentOwner = m_wayland->extension<LayerShell>().layerSurfaceOwnerFor(ctx.surface);
+  auto* parentLayerSurface = m_wayland->extension<LayerShell>().layerSurfaceFor(ctx.surface);
+  if (popupConfig.grab
+      && parentOwner != nullptr
+      && parentLayerSurface != nullptr
+      && parentOwner->keyboardInteractivity() == LayerShellKeyboard::None) {
+    m_keyboardBarLayerSurface = parentLayerSurface;
     m_keyboardBarWlSurface = ctx.surface;
     zwlr_layer_surface_v1_set_keyboard_interactivity(
-        ctx.layerSurface, static_cast<std::uint32_t>(LayerShellKeyboard::OnDemand)
+        parentLayerSurface, static_cast<std::uint32_t>(LayerShellKeyboard::OnDemand)
     );
     wl_surface_commit(ctx.surface);
   }
 
-  if (!inst->surface->initialize(ctx.layerSurface, output, popupConfig)) {
+  if (!inst->surface->initialize(ctx.attach, output, popupConfig)) {
     kLog.debug("tray menu: failed to create popup surface");
     restoreBarKeyboardInteractivity();
     return;
@@ -965,8 +971,8 @@ void TrayMenu::ensureSurface() {
     if (!m_visible || m_instance == nullptr || m_wayland == nullptr) {
       return;
     }
-    auto* svc = m_wayland->focusGrabService();
-    if (svc == nullptr || !svc->available()) {
+    auto& grabService = m_wayland->extension<FocusGrabService>();
+    if (!grabService.available()) {
       return;
     }
 
@@ -974,11 +980,11 @@ void TrayMenu::ensureSurface() {
     // this popup is already enrolled into the panel's existing focus grab.
     // Creating another grab here would clear the panel grab, dismissing the
     // parent panel.
-    if (svc->popupGrabHost() != nullptr) {
+    if (m_wayland->popupGrabHost() != nullptr) {
       return;
     }
 
-    m_focusGrab = svc->createGrab();
+    m_focusGrab = grabService.createGrab();
     if (m_focusGrab == nullptr) {
       return;
     }
@@ -1030,7 +1036,7 @@ void TrayMenu::restoreBarKeyboardInteractivity() {
   m_keyboardBarWlSurface = nullptr;
   // The parent (a bar or the tray drawer panel) can be destroyed while the menu
   // is open. Its proxies are then freed, so only touch it while still registered.
-  if (layerSurface == nullptr || m_wayland == nullptr || m_wayland->layerSurfaceFor(wlSurface) != layerSurface) {
+  if (layerSurface == nullptr || m_wayland == nullptr || m_wayland->extension<LayerShell>().layerSurfaceFor(wlSurface) != layerSurface) {
     return;
   }
   zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface, static_cast<std::uint32_t>(LayerShellKeyboard::None));
@@ -1232,11 +1238,16 @@ void TrayMenu::buildScene(MenuInstance& inst, uint32_t width, uint32_t height) {
       img->setPosition(10.0F, (kRowH - 16.0F) / 2.0F);
       bool ok = false;
       if (!e.iconData.empty()) {
-        ok = img->setSourceBytes(renderer, e.iconData.data(), e.iconData.size());
+        if (auto decoded = decodeRasterImage(e.iconData.data(), e.iconData.size()); decoded.has_value()) {
+          ok = img->setSourceRaw(
+              renderer, decoded->pixels.data(), decoded->pixels.size(), decoded->width, decoded->height,
+              decoded->width * 4, PixmapFormat::RGBA
+          );
+        }
       }
       if (!ok && !e.iconName.empty()) {
         const std::string& path = m_iconResolver.resolve(e.iconName, 16);
-        ok = !path.empty() && img->setSourceFile(renderer, path, 16);
+        ok = !path.empty() && img->setSourceFile(renderer, path, {.targetSize = 16});
       }
       img->setVisible(ok);
     }
@@ -1343,7 +1354,7 @@ bool TrayMenu::activeItemPinned() const {
   }
   const auto resolved = tray::resolvedTrayOptions(*m_config);
   for (const auto& token : resolved.options.pinnedItems) {
-    if (tray::tokenMatchesItem(token, *item)) {
+    if (tray::pinnedTokenMatchesItem(token, *item)) {
       return true;
     }
   }
@@ -1364,10 +1375,10 @@ bool TrayMenu::toggleActiveItemPinned() {
     return tray::looksGenericStatusItemName(token) || tray::isTransientUniqueIdentifier(token);
   });
   const bool currentlyPinned =
-      std::ranges::any_of(pinned, [&](const std::string& token) { return tray::tokenMatchesItem(token, *item); });
+      std::ranges::any_of(pinned, [&](const std::string& token) { return tray::pinnedTokenMatchesItem(token, *item); });
 
   if (currentlyPinned) {
-    std::erase_if(pinned, [&](const std::string& token) { return tray::tokenMatchesItem(token, *item); });
+    std::erase_if(pinned, [&](const std::string& token) { return tray::pinnedTokenMatchesItem(token, *item); });
     kLog.info(
         "tray pin removed token for id={} itemName='{}' title='{}' sniTitle='{}' icon='{}' process='{}' "
         "bus='{}'",

@@ -2,7 +2,7 @@
 
 #include "core/deferred_call.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/async_texture_cache.h"
 #include "render/core/renderer.h"
@@ -146,7 +146,7 @@ done 2>/dev/null
       m_s = s;
       if (e.image) {
         if (cache != nullptr && m_thumb->sourcePath() != e.value) {
-          (void)m_thumb->setSourceFileAsync(renderer, *cache, e.value, static_cast<int>(std::lround(208.0F * s)));
+          (void)m_thumb->setSourceFile(renderer, e.value, {.targetSize = static_cast<int>(std::lround(208.0F * s))});
         }
       } else if (m_thumb->hasImage() || !m_thumb->sourcePath().empty()) {
         m_thumb->clear(renderer);
@@ -550,7 +550,7 @@ void KusanagiClipboardPanel::wipe() {
   PanelManager::instance().requestLayout();
 }
 
-bool KusanagiClipboardPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit) {
+bool KusanagiClipboardPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit, bool /*repeat*/) {
   if (!pressed || preedit) return false;
   switch (sym) {
   case XKB_KEY_Escape: PanelManager::instance().closePanel(); return true;
@@ -781,7 +781,7 @@ void KusanagiClipboardPanel::layoutPreview(Renderer& renderer, float x, float y,
     m_previewImage->setPosition(m, m);
     m_previewImage->setSize(std::max(0.0F, w - 2 * m), std::max(0.0F, h - 2 * m));
     if (changed && m_asyncTextures != nullptr) {
-      (void)m_previewImage->setSourceFileAsync(renderer, *m_asyncTextures, e->value, static_cast<int>(std::lround(640.0F * s)));
+      (void)m_previewImage->setSourceFile(renderer, e->value, {.targetSize = static_cast<int>(std::lround(640.0F * s))});
     }
   } else if (changed && m_previewImage->hasImage()) {
     m_previewImage->clear(renderer);

@@ -222,7 +222,7 @@ void KusanagiMediaPopup::startClosing() {
 void KusanagiMediaPopup::open() {
   if (m_wayland == nullptr || m_renderContext == nullptr || m_anchor == nullptr || !m_resolver) return;
   const auto parent = m_resolver(m_anchor);
-  if (!parent.has_value() || parent->first.layerSurface == nullptr) {
+  if (!parent.has_value() || !parent->first.attach) {
     kLog.debug("media popup: no bar surface for the module");
     return;
   }
@@ -284,7 +284,7 @@ void KusanagiMediaPopup::open() {
   m_surface->setDismissedCallback([this]() {
     DeferredCall::callLater([this]() { destroyPopup(); });
   });
-  if (!m_surface->initialize(ctx.layerSurface, ctx.output, config)) {
+  if (!m_surface->initialize(ctx.attach, ctx.output, config)) {
     kLog.warn("failed to create the media popup");
     m_surface.reset();
     return;
@@ -402,7 +402,7 @@ void KusanagiMediaPopup::prepareFrame() {
     if (url.empty()) {
       m_art->clear(renderer);
       m_artUrl.clear();
-    } else if (!path.empty() && m_art->setSourceFile(renderer, path, static_cast<int>(kArt * 2.0F), true, true)) {
+    } else if (!path.empty() && m_art->setSourceFile(renderer, path, {.targetSize = static_cast<int>(kArt * 2.0F), .mipmap = true, .centerSquareCrop = true})) {
       m_artUrl = url;
     }
   }

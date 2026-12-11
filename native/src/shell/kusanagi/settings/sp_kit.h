@@ -149,8 +149,13 @@ namespace kusanagi::sp {
   protected:
     // The fixed width if set, else the one offered.
     [[nodiscard]] float widthFor(float offered) const { return m_fixedW > 0.0F ? m_fixedW : offered; }
+    // Makes the item reachable with Tab: Enter or Space run `activate`, ← and → call `step(-1 / +1)`. A ring
+    // shows while it has keyboard focus.
+    void keyboard(std::function<void()> activate, std::function<void(int)> step = {});
 
   private:
+    void showRing(bool on);
+    Node* m_focusRing = nullptr;
     std::function<bool()> m_showIf;
     std::function<bool()> m_enabledIf;
     bool m_shown = true;
@@ -290,19 +295,41 @@ namespace kusanagi::sp {
     // Title re-read on every sync (e.g. "3 updates waiting").
     Group* bindTitle(std::function<std::string()> fn);
     void sync() override;
+    // At least this tall (a Grid evens out the cards of one row).
+    void setMinHeight(float h) { m_minH = h; }
 
   private:
+    float m_minH = 0.0F;
     std::function<std::string()> m_hintFn;
     std::function<std::string()> m_titleFn;
     std::string m_title;
     std::string m_hint;
-    Box* m_iconTile = nullptr;
     Label* m_icon = nullptr;
     Label* m_titleLabel = nullptr;
     Label* m_hintLabel = nullptr;
     Box* m_card = nullptr;
     Column* m_body = nullptr;
   };
+
+  // Children side by side in `columns` equal columns, wrapping into rows `spacing` apart. Groups in one row
+  // are stretched to the tallest, so cards line up. With `minColumn`, fewer columns are used when they
+  // would get narrower than that.
+  class Grid : public Container {
+  public:
+    explicit Grid(int columns = 2, float spacing = 14.0F, float minColumn = 0.0F)
+        : m_columns(columns), m_spacing(spacing), m_minColumn(minColumn) {}
+    float place(Renderer& renderer, float width) override;
+
+  private:
+    int m_columns;
+    float m_spacing;
+    float m_minColumn;
+  };
+
+  // Corner radius of cards and other mid-sized surfaces: 6 px at the default look radius, following it.
+  [[nodiscard]] float cardRadius();
+  // Card outline: the palette's outline, the same colour the window borders and Tachikoma use.
+  [[nodiscard]] inline ColorSpec outline(float a = 1.0F) { return colorSpecFromRole(ColorRole::OutlineVariant, a); }
 
   // A section with a chevron header that folds open and closed.
   class Fold : public Container {

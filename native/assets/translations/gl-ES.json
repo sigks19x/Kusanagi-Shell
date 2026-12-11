@@ -955,7 +955,6 @@
         },
         "picker": {
           "empty": "Non se atoparon widgets",
-          "instance-description": "Widget con nome do tipo \"{type}\"",
           "instance-toggle": "Widget con nome",
           "placeholder": "Buscar widgets..."
         },
@@ -967,9 +966,6 @@
         "settings": {
           "empty": "Ningún axuste coincide cos filtros actuais.",
           "groups": {
-            "grouping": "Agrupación",
-            "presentation": "Presentación",
-            "runtime": "Execución",
             "taskbar": {
               "grouping": "Agrupación",
               "windows": "Xanelas",
@@ -1038,7 +1034,6 @@
         "name-label": "Nome",
         "name-placeholder": "idle-behavior",
         "resume-command-label": "Comando ao retomar",
-        "resume-command-placeholder": "",
         "summary": "{name} · {seconds}s",
         "summary-disabled-timeout": "{name} · tempo de espera desactivado",
         "timeout-label": "Segundos de espera",
@@ -1240,10 +1235,6 @@
       "orientation": {
         "horizontal": "Horizontal",
         "vertical": "Vertical"
-      },
-      "panel-bar-alignment": {
-        "centered": "Centrado",
-        "near-trigger": "Preto do disparador"
       },
       "panel-position": {
         "auto": "Seguir a barra"
@@ -2080,10 +2071,6 @@
           "description": "Escolle ata seis botóns de atallo para a pestana de inicio",
           "label": "Atallos de inicio"
         },
-        "launcher-app-grid": {
-          "description": "Mostra unha cadrícula de iconas de aplicacións con etiquetas debaixo cando os resultados son só aplicacións",
-          "label": "Vista en cadrícula de aplicacións"
-        },
         "launcher-categories": {
           "description": "Mostra filtros de categoría no Launcher; móstraos con F6 e logo percorre con F6 e Shift+F6",
           "label": "Mostrar categorías"
@@ -2091,6 +2078,10 @@
         "launcher-compact": {
           "description": "Usa iconas máis pequenas e filas de resultados máis compactas",
           "label": "Filas compactas"
+        },
+        "launcher-grid": {
+          "description": "Mostra unha cadrícula de iconas de aplicacións con etiquetas debaixo cando os resultados son só aplicacións",
+          "label": "Vista en cadrícula de aplicacións"
         },
         "launcher-reset-usage": {
           "button": "Restablecer",
@@ -2214,8 +2205,7 @@
           "label": "Contas de calendario"
         },
         "calendar-edit": {
-          "button": "Editar",
-          "description": "Actualiza esta conta de calendario"
+          "button": "Editar"
         },
         "calendar-refresh-interval": {
           "description": "Cada canto sincronizar os eventos do calendario (minutos)",

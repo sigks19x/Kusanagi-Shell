@@ -3,12 +3,12 @@
 #include "core/deferred_call.h"
 #include "core/files/resource_paths.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "ipc/ipc_service.h"
 #include "shell/kusanagi/kusanagi_style.h"
 #include "system/desktop_entry.h"
 #include "util/string_utils.h"
-#include "wayland/clipboard_service.h"
+#include "shell/wayland/clipboard_service.h"
 
 #include <algorithm>
 #include <cctype>

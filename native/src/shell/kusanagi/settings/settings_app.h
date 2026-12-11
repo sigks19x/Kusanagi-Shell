@@ -30,8 +30,10 @@ struct wl_surface;
 namespace kusanagi {
 
   namespace sp {
+    class Chip;
     class Column;
     class Field;
+    class IconButton;
     struct PageInfo;
   } // namespace sp
 
@@ -62,7 +64,11 @@ namespace kusanagi {
     void buildPage();
     void layoutScene(Renderer& renderer);
     void layoutSidebar(Renderer& renderer);
+    void layoutHeader(Renderer& renderer);
     void selectPage(const std::string& id);
+    // Next or previous page in the (searched) sidebar list, wrapping.
+    void stepPage(int delta);
+  void followFocus();
     void applySearch(const std::string& query);
     void scrollPageTo(float offset, bool animate);
     void moveHighlight(bool animate);
@@ -91,13 +97,18 @@ namespace kusanagi {
     std::string m_query;
 
     Box* m_bg = nullptr;
+    InputArea* m_header = nullptr; // Drag to move the window, double-click to maximize.
+    Box* m_headerLine = nullptr;
     Box* m_sidebar = nullptr;
     Box* m_divider = nullptr;
     Image* m_logo = nullptr;
     bool m_logoLoaded = false;
     Label* m_brand = nullptr;
+    Box* m_brandSep = nullptr;
     Label* m_brandSub = nullptr;
     sp::Field* m_search = nullptr;
+    sp::Chip* m_lookChip = nullptr;
+    std::vector<sp::IconButton*> m_windowButtons;
     InputArea* m_navView = nullptr;
     Node* m_navContent = nullptr;
     Box* m_highlight = nullptr;
@@ -109,8 +120,6 @@ namespace kusanagi {
     bool m_highlightPlaced = false;
 
     Node* m_main = nullptr;
-    Box* m_headTile = nullptr;
-    Label* m_headIcon = nullptr;
     Label* m_headName = nullptr;
     Label* m_headDesc = nullptr;
     InputArea* m_scroller = nullptr;

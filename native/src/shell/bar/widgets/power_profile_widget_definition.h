@@ -4,4 +4,4 @@
 
 #include <variant>
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<std::monostate>& powerProfileWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<std::monostate>& powerProfileWidgetDefinition();

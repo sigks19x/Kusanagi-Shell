@@ -146,6 +146,7 @@ namespace {
     v.label = c.value;
     switch (c.kind) {
     case OsdKind::Volume:
+    case OsdKind::MediaVolume:
       if (v.hasBar) {
         v.icon = v.dim || v.number == "0" ? 0xf0581 : v.level < 0.34F ? 0xf057f : v.level < 0.67F ? 0xf0580 : 0xf057e;
         v.label = v.dim ? "Muted" : "Volume";
@@ -208,6 +209,10 @@ namespace {
       return kinds.keyboardBacklight;
     case OsdKind::GameMode:
       return kusanagi::opt<bool>("osd", "gamemode", true);
+    case OsdKind::MediaVolume:
+      return kinds.mediaVolume;
+    case OsdKind::Custom:
+      return kinds.custom;
     }
     return true;
   }
@@ -232,7 +237,7 @@ namespace {
     float lineHeight = 0.0F;
   };
   LineMetrics lineMetrics(Renderer& renderer, float size, FontWeight weight, std::string_view family) {
-    const TextMetrics big = renderer.measureFont(1000.0F, weight, family);
+    const TextMetrics big = renderer.measureFont(1000.0F, TextFont{.weight = weight, .family = std::string(family)});
     return LineMetrics{
         .ascent = -big.top / 1000.0F * size,
         .lineHeight = std::round((big.bottom - big.top) / 1000.0F * size),
@@ -243,14 +248,12 @@ namespace {
   // a cap height below its box centre.
   float baselineLabelY(Renderer& renderer, const Label& label, float top, FontWeight weight) {
     const LineMetrics lm = lineMetrics(renderer, label.fontSize(), weight, kusanagi::font());
-    const float capHeight = renderer.measureFont(label.fontSize(), weight, kusanagi::font()).capHeight;
+    const float capHeight = renderer.measureFont(label.fontSize(), TextFont{.weight = weight, .family = std::string(kusanagi::font())}).capHeight;
     return top + lm.ascent - (label.height() + capHeight) / 2.0F;
   }
 
   IconBox iconBox(Renderer& renderer, const Label& icon) {
-    const TextMetrics m = renderer.measureText(
-        icon.text(), icon.fontSize(), FontWeight::Normal, 0.0F, 0, TextAlign::Start, kIconFont
-    );
+    const TextMetrics m = renderer.measureText(icon.text(), icon.fontSize(), TextFont{.weight = FontWeight::Normal, .family = std::string(kIconFont)}, 0.0F, 0, TextAlign::Start);
     const float inkHeight = std::max(0.0F, m.inkBottom - m.inkTop);
     const LineMetrics lm = lineMetrics(renderer, icon.fontSize(), FontWeight::Normal, kIconFont);
     const float width = std::max(m.width, m.inkRight);
@@ -263,6 +266,17 @@ namespace {
   }
 
 } // namespace
+
+OsdContent customOsdContent(std::string icon, std::string value, std::optional<double> progress, bool inactive) {
+  return OsdContent{
+      .kind = OsdKind::Custom,
+      .icon = std::move(icon),
+      .value = std::move(value),
+      .progress = static_cast<float>(std::clamp(progress.value_or(0.0), 0.0, 1.0)),
+      .showProgress = progress.has_value(),
+      .inactive = inactive,
+  };
+}
 
 OsdContent gameModeOsdContent(bool active) {
   return OsdContent{

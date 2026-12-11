@@ -12,10 +12,10 @@
 #include <vector>
 
 class ConfigService;
-class AsyncTextureCache;
 class Flex;
 class InputArea;
 class Label;
+class MarkdownView;
 class Button;
 class Renderer;
 class VirtualGridAdapter;
@@ -41,6 +41,8 @@ namespace settings {
     scripting::CatalogEntry entry;
     std::string source;
     PluginSourceConfig sourceConfig;
+    bool listed = true;
+    std::string key() const { return source + ":" + entry.id; }
   };
 
   struct PluginStoreCallbacks {
@@ -63,34 +65,36 @@ namespace settings {
     // Forgets pointers into the hosting sheet before its nodes are destroyed.
     void detachGrid() noexcept;
 
-    void populateBody(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache);
+    void populateBody(Flex& body, Renderer& renderer);
+
 
     void onFileReady(const std::string& pluginId, const std::string& filename, const std::string& path);
 
     void setOnRebuildNeeded(std::function<void()> cb);
+    // Relayout without a rebuild, for README images that finished loading.
+    void setOnLayoutNeeded(std::function<void()> cb);
 
-    [[nodiscard]] bool isDetailView() const noexcept;
-    [[nodiscard]] std::optional<std::string> detailSourceUrl() const;
+    bool isDetailView() const noexcept;
+    std::optional<std::string> detailSourceUrl() const;
     void openDetail(std::size_t filteredIndex);
     void closeDetail();
 
     // Arrow/page/validate navigation for the catalog grid and detail install action.
     // Returns true when the event was consumed. Pass the sheet's focused InputArea so
     // chrome controls (search, category chips) keep their own Enter/arrow handling.
-    [[nodiscard]] bool
-    handleKeyEvent(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, InputArea* focused);
+    bool handleKeyEvent(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, InputArea* focused);
 
   private:
-    void buildGridView(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache);
-    void buildDetailView(Flex& body, Renderer& renderer, AsyncTextureCache* textureCache);
+    void buildGridView(Flex& body, Renderer& renderer);
+    void buildDetailView(Flex& body, Renderer& renderer);
     void requestRebuild();
     void syncSortButtonGlyph();
     void cycleSortMode();
     void setSortMode(SortMode mode);
-    [[nodiscard]] static SortMode sortModeFromState(std::string_view value);
-    [[nodiscard]] static std::string_view sortModeStateValue(SortMode mode);
-    [[nodiscard]] static std::string_view sortModeGlyph(SortMode mode);
-    [[nodiscard]] static const char* sortModeTooltipKey(SortMode mode);
+    static SortMode sortModeFromState(std::string_view value);
+    static std::string_view sortModeStateValue(SortMode mode);
+    static std::string_view sortModeGlyph(SortMode mode);
+    static const char* sortModeTooltipKey(SortMode mode);
     void sortEntries();
     void applyFilter();
     void collectThumbnails();
@@ -100,7 +104,7 @@ namespace settings {
     void collectTags();
     void selectIndex(std::size_t index);
     // Position of a plugin in the current filtered order, or nullopt when the filter hides it.
-    [[nodiscard]] std::optional<std::size_t> indexOfPluginId(std::string_view id) const;
+    std::optional<std::size_t> indexOfPluginKey(std::string_view key) const;
     // Rebind the grid to the filtered order and restore the selection onto the plugin it names.
     void syncGridSelection();
     void moveSelection(int delta);
@@ -130,13 +134,14 @@ namespace settings {
     VirtualGridView* m_grid = nullptr;
     Label* m_countLabel = nullptr;
     Button* m_sortButton = nullptr;
-    std::optional<std::string> m_selectedPluginId;
+    std::optional<std::string> m_selectedPluginKey;
     std::function<void()> m_onRebuildNeeded;
+    std::function<void()> m_onLayoutNeeded;
+    MarkdownView* m_detailMarkdown = nullptr;
 
     std::unordered_map<std::string, std::string> m_thumbnailPaths;
 
     Renderer* m_renderer = nullptr;
-    AsyncTextureCache* m_textureCache = nullptr;
     std::unique_ptr<VirtualGridAdapter> m_adapter;
   };
 

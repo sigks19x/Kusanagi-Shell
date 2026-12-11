@@ -3,6 +3,7 @@
 #include "calendar/caldav_client.h"
 #include "calendar/calendar_credential_store.h"
 #include "calendar/calendar_types.h"
+#include "calendar/sync_failure.h"
 #include "config/config_types.h"
 #include "core/inotify/inotify.h"
 #include "security/storage_key_provider.h"
@@ -70,14 +71,14 @@ public:
   void removeChangeCallback(ChangeCallbackId callbackId);
   void setCredentialChangeCallback(ChangeCallback callback) { m_credentialChangeCallback = std::move(callback); }
 
-  [[nodiscard]] int pollTimeoutMs() const;
+  int pollTimeoutMs() const;
   void tick();
   void addPollFds(std::vector<pollfd>& fds);
   void dispatchPoll(const std::vector<pollfd>& fds, std::size_t startIdx);
 
-  [[nodiscard]] bool enabled() const noexcept { return m_activeConfig.enabled; }
-  [[nodiscard]] bool hasData() const noexcept { return m_snapshot.valid; }
-  [[nodiscard]] const CalendarSnapshot& snapshot() const noexcept { return m_snapshot; }
+  bool enabled() const noexcept { return m_activeConfig.enabled; }
+  bool hasData() const noexcept { return m_snapshot.valid; }
+  const CalendarSnapshot& snapshot() const noexcept { return m_snapshot; }
 
   void saveCalDavAccount(
       const std::string& accountId, CalendarCredentialSource credentialSource, const std::string& passwordFile,
@@ -90,17 +91,48 @@ public:
   [[nodiscard]] bool clearEncryptedCacheForRecovery();
   // Schedule an immediate sync (used after saving CalDAV credentials).
   void requestRefresh();
-  [[nodiscard]] calendar::CredentialState credentialState() const noexcept { return m_credentials.state(); }
-  [[nodiscard]] bool credentialMigrationPending() const noexcept { return m_credentials.migrationPending(); }
-  [[nodiscard]] CachePersistenceState cachePersistenceState() const noexcept { return m_cachePersistenceState; }
-  [[nodiscard]] bool cacheMigrationPending() const noexcept { return m_cacheMigrationPending; }
-  [[nodiscard]] bool hasEncryptedCache() const;
+  calendar::CredentialState credentialState() const noexcept { return m_credentials.state(); }
+  bool credentialMigrationPending() const noexcept { return m_credentials.migrationPending(); }
+  // What an account's Settings row shows, the same way for every account type: why its sync is failing and
+  // what fixes it, or when it last synced.
+  struct AccountStatus {
+    enum class Action : std::uint8_t {
+      Edit,      // in the account's settings
+      Retry,     // once the keyring holding its credentials is unlocked
+    };
+    enum class Phase : std::uint8_t {
+      Connecting,  // finding the calendars, or authorizing
+      Downloading, // the events
+    };
+    // While the account syncs.
+    std::optional<Phase> phase;
+    // Why its last sync failed.
+    std::optional<calendar::SyncFailure> failure;
+    std::optional<std::chrono::system_clock::time_point> lastSynced;
+    Action action = Action::Edit;
+  };
+  AccountStatus accountStatus(const CalendarConfig::Account& account) const;
+  // The status as one line, as the account's Settings row shows it.
+  std::string accountStatusText(const CalendarConfig::Account& account) const;
+  // Changes whenever an account's status does, so a view can refresh only then.
+  std::uint64_t syncStatusRevision() const noexcept { return m_syncStatusRevision; }
+  CachePersistenceState cachePersistenceState() const noexcept { return m_cachePersistenceState; }
+  bool cacheMigrationPending() const noexcept { return m_cacheMigrationPending; }
+  bool hasEncryptedCache() const;
 
 private:
   void onConfigReload();
   void notifyChanged();
   void startRefresh();
-  void accountDone(const std::string& accountId, bool ok, std::vector<CalendarEvent> events);
+  // `retainedSources` lists the calendars of the account that failed to load; their previous events are kept.
+  void accountDone(
+      const std::string& accountId, calendar::SyncFailure failure, std::vector<CalendarEvent> events,
+      const std::vector<std::string>& retainedSources = {}
+  );
+  // Records the account's latest failure, or its last successful sync.
+  void recordSyncResult(const std::string& accountId, calendar::SyncFailure failure);
+  void loadLastSynced();
+  void setSyncPhase(const std::string& accountId, AccountStatus::Phase phase);
   void rebuildSnapshot();
   void scheduleNextRefresh();
 
@@ -118,8 +150,8 @@ private:
   [[nodiscard]] bool loadCache();
   [[nodiscard]] bool parseCache(std::span<const std::uint8_t> contents);
   void saveCache();
-  [[nodiscard]] static std::filesystem::path cacheFilePath();
-  [[nodiscard]] static std::filesystem::path legacyCacheFilePath();
+  static std::filesystem::path cacheFilePath();
+  static std::filesystem::path legacyCacheFilePath();
   void setCachePersistenceState(CachePersistenceState state, bool migrationPending);
 
   ConfigService& m_configService;
@@ -138,12 +170,19 @@ private:
   std::map<std::string, std::vector<CalendarEvent>> m_eventsByAccount;
   std::chrono::steady_clock::time_point m_nextRefreshAt;
   bool m_refreshing = false;
+  // Bumped on every config change; results of a refresh started under an older generation are dropped.
+  std::uint64_t m_refreshGeneration = 0;
+  std::uint64_t m_runningRefreshGeneration = 0;
   bool m_credentialsInitialized = false;
   bool m_initialized = false;
   bool m_cacheWritable = false;
   CachePersistenceState m_cachePersistenceState = CachePersistenceState::Opening;
   bool m_cacheMigrationPending = false;
   std::size_t m_pendingAccounts = 0;
+  std::map<std::string, calendar::SyncFailure> m_lastFailures;
+  std::map<std::string, std::chrono::system_clock::time_point> m_lastSynced;
+  std::map<std::string, AccountStatus::Phase> m_syncPhases;
+  std::uint64_t m_syncStatusRevision = 0;
   calendar::CalDavClient m_caldav;
   Inotify m_vdirInotify;
   std::map<std::filesystem::path, int> m_watchedVdirPaths;

@@ -1,0 +1,67 @@
+name: CI
+
+# Every push and pull request: build with tests on, run the unit tests (including the scripting API's 1.x
+# stability check), and check the shell scripts parse. The release workflow adds the portable bundle and the
+# smoke run with its performance budget.
+
+on:
+  push:
+    branches: [main, upstream-sync]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel meson ninja ccache python \
+            wayland wayland-protocols libglvnd freetype2 fontconfig cairo pango harfbuzz librsvg \
+            libxkbcommon glib2 libsecret libsodium sdbus-cpp libpipewire libwireplumber polkit pam curl \
+            libwebp libjxl libsndfile libqalculate libxml2 md4c tomlplusplus nlohmann-json stb jemalloc libical
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Shell scripts parse
+        run: |
+          sh -n bin/kusanagi
+          for f in native/assets/templates/*/*.sh packaging/portable/*.sh; do bash -n "$f"; done
+
+      - name: Scripting API is complete and documented
+        run: |
+          python3 native/tools/check-script-api.py native
+          python3 native/tools/gen-script-api.py
+          git diff --exit-code -- native/assets/scripts/API.md || { echo "API.md is stale: run python3 native/tools/gen-script-api.py"; exit 1; }
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: /root/.cache/ccache
+          key: ci-arch-${{ github.sha }}
+          restore-keys: ci-arch-
+
+      - name: Build
+        env:
+          CC: ccache gcc
+          CXX: ccache g++
+        run: |
+          meson setup build native -Dtests=enabled -Dbuildtype=debugoptimized
+          meson compile -C build -j "$(nproc)"
+
+      - name: Unit tests
+        run: meson test -C build --print-errorlogs

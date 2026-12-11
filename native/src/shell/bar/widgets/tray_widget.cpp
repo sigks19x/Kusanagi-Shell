@@ -4,7 +4,7 @@
 #include "core/log.h"
 #include "core/ui_phase.h"
 #include "dbus/tray/tray_service.h"
-#include "render/core/image_file_loader.h"
+#include "render/core/image_decoder.h"
 #include "render/core/image_source_log.h"
 #include "render/core/texture_manager.h"
 #include "render/scene/input_area.h"
@@ -16,7 +16,9 @@
 #include "shell/tray/tray_menu.h"
 #include "system/desktop_entry.h"
 #include "ui/app_icon_colorization.h"
+#include "shell/app_icon_colorization_settings.h"
 #include "ui/builders.h"
+#include "ui/controls/image.h"
 #include "ui/palette.h"
 #include "ui/style.h"
 #include "util/string_utils.h"
@@ -278,7 +280,7 @@ float TrayWidget::resolvedInlineEntryGap() const {
 }
 
 std::optional<ColorSpec> TrayWidget::currentAppIconColorizeTint() const {
-  return effectiveShellAppIconColorizationTint(m_config.config().shell);
+  return effectiveShellAppIconColorizationTint(m_config.config().shell, false);
 }
 
 void TrayWidget::refreshAppIconColorization(Renderer& renderer) {
@@ -696,7 +698,7 @@ void TrayWidget::rebuild(Renderer& renderer) {
         }
       }
       if (!loadedFromFile) {
-        loadedFromFile = image->setSourceFile(renderer, iconPath, iconRequestSize, true);
+        loadedFromFile = image->setSourceFile(renderer, iconPath, {.targetSize = iconRequestSize, .mipmap = true});
       }
 
       if (loadedFromFile) {
@@ -780,7 +782,7 @@ void TrayWidget::rebuild(Renderer& renderer) {
             .width = iconSize,
             .height = iconSize,
         });
-        if (overlayImage->setSourceFile(renderer, overlayPath, iconRequestSize, true)) {
+        if (overlayImage->setSourceFile(renderer, overlayPath, {.targetSize = iconRequestSize, .mipmap = true})) {
           overlayW = iconSize;
           overlayH = iconSize;
           m_loadedImages.push_back(overlayImage.get());
@@ -884,7 +886,7 @@ void TrayWidget::rebuild(Renderer& renderer) {
       } else if (data.button == BTN_RIGHT) {
         if (m_tray->itemUsesDBusMenu(itemId)) {
           TrayMenu::setAnchorHint(areaPtr);
-          m_tray->requestMenuToggle(itemId, m_contentScale);
+          m_tray->requestMenuToggle(itemId);
         } else {
           (void)m_tray->openContextMenu(itemId, x, y);
         }
@@ -1046,7 +1048,7 @@ bool TrayWidget::isPinnedItem(const TrayItemInfo& item) const {
   }
 
   for (const auto& needle : m_pinnedItems) {
-    if (tray::tokenMatchesItem(needle, item)) {
+    if (tray::pinnedTokenMatchesItem(needle, item)) {
       return true;
     }
   }

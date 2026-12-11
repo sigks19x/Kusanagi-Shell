@@ -8,7 +8,7 @@ namespace kusanagi::theme::firefox_theme::manifest {
 
     constexpr std::string_view kLegacyDescription = "Kusanagi Pywalfox native messaging host";
 
-    [[nodiscard]] bool isKusanagiDescription(std::string_view description) {
+    bool isKusanagiDescription(std::string_view description) {
       return description == kDescription || description == kLegacyDescription;
     }
 

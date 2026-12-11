@@ -1,6 +1,6 @@
 #include "shell/kusanagi/panel/control_panel.h"
 
-#include "core/process/process.h"
+#include "system/process.h"
 #include "dbus/bluetooth/bluetooth_service.h"
 #include "ipc/ipc_service.h"
 #include "notification/notification_manager.h"
@@ -341,7 +341,7 @@ namespace kusanagi {
     return m_page != nullptr && m_page->dismissTransient();
   }
 
-  bool ControlPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool /*preedit*/) {
+  bool ControlPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool /*preedit*/, bool /*repeat*/) {
     if (!pressed || sym != XKB_KEY_Tab || modifiers != 0) return false;
     // Tab doesn't switch tabs while a text field has focus.
     if (const InputArea* f = PanelManager::instance().inputDispatcher().focusedArea();
@@ -472,7 +472,7 @@ namespace kusanagi {
       if (const char* home = std::getenv("HOME"); home != nullptr) {
         const std::string face = std::string(home) + "/.face";
         std::error_code ec;
-        if (std::filesystem::exists(face, ec)) (void)m_avatar->setSourceFile(renderer, face, 68, false, true);
+        if (std::filesystem::exists(face, ec)) (void)m_avatar->setSourceFile(renderer, face, {.targetSize = 68, .centerSquareCrop = true});
       }
     }
   }

@@ -3,7 +3,7 @@
 #include "cli/schema_msg.h"
 #include "core/deferred_call.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "core/timer_manager.h"
 #include "dbus/bluetooth/bluetooth_service.h"
 #include "dbus/mpris/mpris_service.h"
@@ -299,7 +299,7 @@ namespace kusanagi {
       }
       auto name = [](const BluetoothDeviceInfo* d) { return d->alias.empty() ? d->address : d->alias; };
       std::ranges::sort(connected, [&name](const auto* a, const auto* b) { return name(a) < name(b); });
-      std::string out = st.rfkillSoftBlocked || st.rfkillHardBlocked ? "Blocked"
+      std::string out = st.rfkillSoftBlocked ? "Blocked"
           : !st.powered                                             ? "Off"
           : connected.size() == 1                                   ? name(connected[0])
           : connected.size() > 1                                    ? std::to_string(connected.size()) + " devices"

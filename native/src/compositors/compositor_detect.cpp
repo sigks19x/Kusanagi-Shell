@@ -9,7 +9,7 @@ namespace compositors {
 
   namespace {
 
-    [[nodiscard]] std::string buildEnvHint() {
+    std::string buildEnvHint() {
       constexpr const char* vars[] = {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"};
       std::string hint;
       for (const char* var : vars) {
@@ -25,7 +25,7 @@ namespace compositors {
       return hint;
     }
 
-    [[nodiscard]] CompositorKind detectImpl() {
+    CompositorKind detectImpl() {
       // Compositor-set env vars are the most reliable signal.
       if (const char* v = std::getenv("LABWC_PID"); v != nullptr && v[0] != '\0') {
         return CompositorKind::Labwc;
@@ -38,6 +38,9 @@ namespace compositors {
       }
       if (const char* v = std::getenv("SWAYSOCK"); v != nullptr && v[0] != '\0') {
         return CompositorKind::Sway;
+      }
+      if (const char* v = std::getenv("S9WM_INSTANCE_SIGNATURE"); v != nullptr && v[0] != '\0') {
+        return CompositorKind::Mango;
       }
       if (const char* v = std::getenv("MANGO_INSTANCE_SIGNATURE"); v != nullptr && v[0] != '\0') {
         return CompositorKind::Mango;
@@ -58,7 +61,7 @@ namespace compositors {
       if (StringUtils::containsInsensitive(hint, "sway")) {
         return CompositorKind::Sway;
       }
-      if (StringUtils::containsInsensitive(hint, "mango")) {
+      if (StringUtils::containsInsensitive(hint, "s9wm") || StringUtils::containsInsensitive(hint, "mango")) {
         return CompositorKind::Mango;
       }
       if (StringUtils::containsInsensitive(hint, "dwl")) {
@@ -89,7 +92,7 @@ namespace compositors {
     case CompositorKind::Sway:
       return "Sway";
     case CompositorKind::Mango:
-      return "Mango";
+      return isS9wm() ? "s9wm" : "Mango";
     case CompositorKind::Dwl:
       return "dwl";
     case CompositorKind::Labwc:
@@ -101,6 +104,42 @@ namespace compositors {
     }
     return "Unknown";
   }
+
+  std::string_view id(CompositorKind kind) {
+    switch (kind) {
+    case CompositorKind::Niri:
+      return "niri";
+    case CompositorKind::Hyprland:
+      return "hyprland";
+    case CompositorKind::Sway:
+      return "sway";
+    case CompositorKind::Mango:
+      return "mango";
+    case CompositorKind::Dwl:
+      return "dwl";
+    case CompositorKind::Labwc:
+      return "labwc";
+    case CompositorKind::Kde:
+      return "kde";
+    case CompositorKind::Unknown:
+      return "unknown";
+    }
+    return "unknown";
+  }
+
+  bool isS9wm() {
+    static const bool cached = [] {
+      if (const char* v = std::getenv("S9WM_INSTANCE_SIGNATURE"); v != nullptr && v[0] != '\0') {
+        return true;
+      }
+      return StringUtils::containsInsensitive(buildEnvHint(), "s9wm");
+    }();
+    return cached;
+  }
+
+  std::string_view mangoIpcTool() { return isS9wm() ? "s9msg" : "mmsg"; }
+
+  std::string_view mangoConfigDir() { return isS9wm() ? "s9wm" : "mango"; }
 
   std::string_view envHint() {
     static const std::string cached = buildEnvHint();

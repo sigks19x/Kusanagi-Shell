@@ -42,7 +42,7 @@ namespace kusanagi::sp {
       }
       return st;
     }
-    bool blocked() { return available() && (btState().rfkillSoftBlocked || btState().rfkillHardBlocked); }
+    bool blocked() { return available() && (btState().rfkillSoftBlocked); }
     bool on() { return available() && btState().powered; }
     bool scanning() { return on() && btState().discovering; }
 

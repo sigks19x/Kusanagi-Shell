@@ -10,6 +10,6 @@ namespace kusanagi::pipewire {
     Report,
   };
 
-  [[nodiscard]] ErrorDisposition classifyError(std::uint32_t objectId, int result) noexcept;
+  ErrorDisposition classifyError(std::uint32_t objectId, int result) noexcept;
 
 } // namespace kusanagi::pipewire

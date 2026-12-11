@@ -22,6 +22,8 @@ namespace kusanagi::theme {
 
     std::string name;
     std::string md5;
+    // Family name from the palette's optional "base"; palettes sharing it group in pickers.
+    std::string base;
     Preview preview = {};
   };
 
@@ -29,7 +31,7 @@ namespace kusanagi::theme {
 
   // Catalog-declared MD5 of the named palette's downloaded JSON, or empty if the
   // palette is absent from the cached catalog or the catalog omits a checksum.
-  [[nodiscard]] std::string communityPaletteCatalogMd5(std::string_view name);
+  std::string communityPaletteCatalogMd5(std::string_view name);
 
   [[nodiscard]] std::filesystem::path communityPaletteCacheDir();
   [[nodiscard]] std::filesystem::path communityPaletteCachePath(std::string_view name);

@@ -97,7 +97,7 @@ namespace kusanagi {
     // Wrapped text with a line pitch of round(ascent) + round(descent). Pango rounds both up, which would
     // make a two-line message 2 px taller than the classic card.
     void setWrapped(Renderer& renderer, Label& label, const std::string& text, float px) {
-      const auto fm = renderer.measureFont(px, FontWeight::Normal, kusanagi::font());
+      const auto fm = renderer.measureFont(px, TextFont{.weight = FontWeight::Normal, .family = std::string(kusanagi::font())});
       const float pitch = std::round(-fm.top) + std::round(fm.bottom);
       label.setUseMarkup(true);
       label.setText("<span line_height=\"" + std::to_string(std::lround(pitch * 1024.0F * renderer.renderScale())) + "\">"
@@ -219,7 +219,7 @@ namespace kusanagi {
     return m_field != nullptr ? m_field->focusArea() : nullptr;
   }
 
-  bool KusanagiPolkitPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit) {
+  bool KusanagiPolkitPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit, bool /*repeat*/) {
     if (!pressed || preedit || sym != XKB_KEY_Escape) return false;
     cancel();
     return true;

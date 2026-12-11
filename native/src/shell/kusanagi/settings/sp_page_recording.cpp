@@ -2,7 +2,7 @@
 // `kusanagi record`.
 
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "render/core/renderer.h"
 #include "shell/kusanagi/kusanagi_ipc.h"
 #include "shell/kusanagi/settings/sp_kit.h"

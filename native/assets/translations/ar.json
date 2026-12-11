@@ -1076,7 +1076,6 @@
         },
         "picker": {
           "empty": "لم يتم العثور على ودجت",
-          "instance-description": "ودجت مسمّاة من النوع \"{type}\"",
           "instance-toggle": "ودجت مسمّى",
           "placeholder": "البحث في ودجت..."
         },
@@ -1090,9 +1089,6 @@
           "groups": {
             "actions": "الإجراءات",
             "behavior": "السلوك",
-            "grouping": "التجميع",
-            "presentation": "العرض",
-            "runtime": "وقت التشغيل",
             "taskbar": {
               "grouping": "التجميع",
               "windows": "النوافذ",
@@ -1376,10 +1372,6 @@
       "orientation": {
         "horizontal": "أفقي",
         "vertical": "رأسي"
-      },
-      "panel-bar-alignment": {
-        "centered": "متمركز",
-        "near-trigger": "بالقرب من المشغّل"
       },
       "panel-position": {
         "auto": "متابعة الشريط"
@@ -2338,10 +2330,6 @@
           "description": "إظهار إدخالات إجراءات التطبيقات بجانب التطبيقات في النتائج",
           "label": "إظهار إجراءات التطبيقات"
         },
-        "launcher-app-grid": {
-          "description": "إظهار شبكة من أيقونات التطبيقات مع تسميات أسفلها عندما تكون النتائج تطبيقات فقط",
-          "label": "عرض شبكة التطبيقات"
-        },
         "launcher-app-origin-indicator": {
           "description": "إظهار مؤشرات أصل الحزمة على نتائج التطبيق",
           "label": "إظهار مؤشرات أصل التطبيق"
@@ -2381,6 +2369,10 @@
         "launcher-global-windows": {
           "description": "إظهار النوافذ المفتوحة أيضاً في البحث غير المسبوق",
           "label": "النوافذ في البحث العام"
+        },
+        "launcher-grid": {
+          "description": "إظهار شبكة من أيقونات التطبيقات مع تسميات أسفلها عندما تكون النتائج تطبيقات فقط",
+          "label": "عرض شبكة التطبيقات"
         },
         "launcher-pinned-apps": {
           "description": "معرّفات إدخالات سطح المكتب للتطبيقات المثبتة في المشغل؛ تظهر أولاً عند فتح المشغل",
@@ -2554,8 +2546,7 @@
           "label": "تخزين بيانات اعتماد التقويم"
         },
         "calendar-edit": {
-          "button": "تعديل",
-          "description": "تحديث حساب التقويم هذا"
+          "button": "تعديل"
         },
         "calendar-event-date-format": {
           "description": "تنسيق التاريخ الذي يظهر أعلى قائمة الأحداث في طرق عرض التقويم",
@@ -3830,10 +3821,6 @@
         "show-all-outputs": {
           "description": "تضمين النوافذ من كل الشاشات في هذا الودجت.",
           "label": "إظهار كل الشاشات"
-        },
-        "show-all-workspaces": {
-          "description": "إظهار مساحات العمل من كل شاشة على هذا الودجت",
-          "label": "إظهار جميع الشاشات"
         },
         "show-caps-lock": {
           "description": "إظهار حالة قفل الأحرف الكبيرة",

@@ -3,7 +3,7 @@
 #include "compositors/compositor_detect.h"
 #include "core/deferred_call.h"
 #include "core/files/resource_paths.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "render/core/render_styles.h"
 #include "render/core/renderer.h"
 #include "shell/kusanagi/kusanagi_style.h"
@@ -130,7 +130,7 @@ namespace kusanagi::sp {
         m_kanji->setPosition(width - 28.0F - m_kanji->width(), std::round((h - m_kanji->height()) / 2.0F));
         if (!m_logoLoaded) {
           m_logoLoaded = true;
-          (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), 208, true);
+          (void)m_logo->setSourceFile(renderer, paths::assetPath("kusanagi-logo.svg").string(), {.targetSize = 208, .mipmap = true});
         }
         m_logo->setSize(104.0F, 104.0F);
         m_logo->setPosition(22.0F, std::round((h - 104.0F) / 2.0F));
@@ -188,7 +188,10 @@ namespace kusanagi::sp {
       Label* m_v = nullptr;
     };
 
-    std::string compositorCommand() {
+  } // namespace
+
+  std::string compositorVersionCommand() {
+      if (!env("S9WM_INSTANCE_SIGNATURE").empty()) return "s9wm -v 2>&1 | head -1";
       if (!env("MANGO_INSTANCE_SIGNATURE").empty() || !env("MANGOWC_SOCKET").empty()) return "mango -v 2>&1 | head -1";
       if (!env("NIRI_SOCKET").empty()) return "niri --version | head -1";
       if (!env("HYPRLAND_INSTANCE_SIGNATURE").empty()) {
@@ -200,8 +203,6 @@ namespace kusanagi::sp {
       if (compositors::isDwl()) return "dwl -v 2>&1 | grep -m1 . || echo dwl";
       return "echo Wayland";
     }
-
-  } // namespace
 
   void buildAbout(Column& page) {
     auto info = std::make_shared<Info>();
@@ -216,7 +217,7 @@ namespace kusanagi::sp {
       const std::string script = ". /etc/os-release; echo \"$PRETTY_NAME\";"
                                  "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//';"
                                  "lspci -mm 2>/dev/null | grep -iE 'vga|3d' | head -1 | cut -d'\"' -f6 | sed 's/.*\\[\\(.*\\)\\].*/\\1/';"
-                                 + compositorCommand() + "; echo";
+                                 + compositorVersionCommand() + "; echo";
       std::thread([weak, script]() {
         const auto result = process::runSync(std::vector<std::string>{"sh", "-c", script});
         std::string out = result.out;

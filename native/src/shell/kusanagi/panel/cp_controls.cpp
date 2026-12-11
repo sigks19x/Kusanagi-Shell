@@ -1,7 +1,7 @@
 #include "shell/kusanagi/panel/cp_controls.h"
 
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"

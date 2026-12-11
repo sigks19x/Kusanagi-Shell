@@ -1,5 +1,7 @@
 #include "shell/bar/widgets/network_widget_definition.h"
 
+#include "shell/bar/glyph_value_definition.h"
+
 namespace {
 
   settings::WidgetSettingVisibility vpnLabelVisibility() {
@@ -44,6 +46,9 @@ const kusanagi::bar::WidgetDefinition<NetworkWidget::Options>& networkWidgetDefi
           field<&Options::showLabel>({
               .key = "show_label",
           }),
+          kusanagi::bar::glyphPositionField<Options>(kusanagi::bar::whenAllTrue({"show_label"})),
+          kusanagi::bar::peekField<Options>(kusanagi::bar::whenAllTrue({"show_label"})),
+          kusanagi::bar::peekDelayField<Options>(kusanagi::bar::whenAllTrue({"show_label"})),
           field<&Options::showVpnLabel>({
               .key = "show_vpn_label",
               .presentation = settings::WidgetSettingPresentation{

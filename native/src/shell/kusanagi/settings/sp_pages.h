@@ -3,6 +3,7 @@
 // The Settings pages in sidebar order, with the function that builds each one (sp_page_<id>.cpp).
 // See docs/native-settings.md for adding a page.
 
+#include <string>
 #include <vector>
 
 namespace kusanagi::sp {
@@ -26,10 +27,18 @@ namespace kusanagi::sp {
 
   void buildPlaceholder(Column& page, const PageInfo& info);
 
+  // Name of the preset the current settings match, or "Custom look" (the header chip and Overview).
+  [[nodiscard]] std::string currentLookName();
+  // Shell command that prints the running compositor's name and version on its first line.
+  [[nodiscard]] std::string compositorVersionCommand();
+
+  void buildOverview(Column& page);
+
   void buildAppearance(Column& page);
   void buildWorkspaces(Column& page);
   void buildNotifications(Column& page);
   void buildAbout(Column& page);
+  void buildScripts(Column& page);
   void buildPanel(Column& page);
   void buildLauncher(Column& page);
   void buildGameMode(Column& page);

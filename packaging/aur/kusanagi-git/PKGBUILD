@@ -1,4 +1,4 @@
-# Maintainer: ks19x <326228137+ks19x@users.noreply.github.com>
+# Maintainer: sigks19x <196076239+sigks19x@users.noreply.github.com>
 # Built from the latest commit. The prebuilt package is kusanagi-bin.
 
 pkgname=kusanagi-git
@@ -7,7 +7,7 @@ pkgver=0.2.0.r36.gee900e8
 pkgrel=1
 pkgdesc='Desktop shell for Wayland: bar, launcher, control panel, notifications, wallpapers, lock screen (git)'
 arch=('x86_64' 'aarch64')
-url='https://github.com/ks19x/Kusanagi-Shell'
+url='https://github.com/sigks19x/Kusanagi-Shell'
 license=('MIT')
 depends=(
   'cairo' 'curl' 'fontconfig' 'freetype2' 'gcc-libs' 'glib2' 'glibc' 'harfbuzz' 'jemalloc'

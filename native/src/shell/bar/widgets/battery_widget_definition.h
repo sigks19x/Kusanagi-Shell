@@ -10,5 +10,5 @@ struct BatteryWidgetDefinitionContext {
   UPowerService* upower = nullptr;
 };
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<BatteryWidget::Options, BatteryWidgetDefinitionContext>&
+const kusanagi::bar::WidgetDefinition<BatteryWidget::Options, BatteryWidgetDefinitionContext>&
 batteryWidgetDefinition();

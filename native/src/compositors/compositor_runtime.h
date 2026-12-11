@@ -29,14 +29,14 @@ namespace compositors {
     CompositorRuntimeRegistry(const CompositorRuntimeRegistry&) = delete;
     CompositorRuntimeRegistry& operator=(const CompositorRuntimeRegistry&) = delete;
 
-    [[nodiscard]] hyprland::HyprlandRuntime& hyprland() noexcept;
-    [[nodiscard]] const hyprland::HyprlandRuntime& hyprland() const noexcept;
-    [[nodiscard]] mango::MangoRuntime& mango() noexcept;
-    [[nodiscard]] const mango::MangoRuntime& mango() const noexcept;
-    [[nodiscard]] niri::NiriRuntime& niri() noexcept;
-    [[nodiscard]] const niri::NiriRuntime& niri() const noexcept;
-    [[nodiscard]] sway::SwayRuntime& sway() noexcept;
-    [[nodiscard]] const sway::SwayRuntime& sway() const noexcept;
+    hyprland::HyprlandRuntime& hyprland() noexcept;
+    const hyprland::HyprlandRuntime& hyprland() const noexcept;
+    mango::MangoRuntime& mango() noexcept;
+    const mango::MangoRuntime& mango() const noexcept;
+    niri::NiriRuntime& niri() noexcept;
+    const niri::NiriRuntime& niri() const noexcept;
+    sway::SwayRuntime& sway() noexcept;
+    const sway::SwayRuntime& sway() const noexcept;
 
   private:
     std::unique_ptr<hyprland::HyprlandRuntime> m_hyprland;

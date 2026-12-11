@@ -2,7 +2,7 @@
 
 #include "config/config_types.h"
 #include "core/deferred_call.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
 #include "shell/kusanagi/kusanagi_style.h"
@@ -227,7 +227,7 @@ void KusanagiPowerPanel::pick(std::size_t i) {
   });
 }
 
-bool KusanagiPowerPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit) {
+bool KusanagiPowerPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t /*modifiers*/, bool pressed, bool preedit, bool /*repeat*/) {
   if (!pressed || preedit) return false;
   const bool list = m_style == "list";
   switch (sym) {

@@ -2,8 +2,10 @@
 
 #include "core/deferred_call.h"
 #include "core/log.h"
+#include "notification/notification_display_name.h"
 #include "notification/notification_filter.h"
 #include "notification/notification_history_store.h"
+#include "notification/notification_image.h"
 #include "pipewire/sound_player.h"
 #include "util/file_utils.h"
 #include "util/string_utils.h"
@@ -16,6 +18,10 @@
 namespace {
   constexpr Logger kLog("notification");
   constexpr auto kImplicitDuplicateWindow = std::chrono::seconds(1);
+  // Bounds memory and the per-Notify duplicate scan against senders that flood never-expiring notifications.
+  constexpr std::size_t kMaxLiveNotifications = 100;
+  // Toasts draw image-data at most 45 logical px and history rows at 36, so 256 covers combined scales up to ~5.
+  constexpr int kMaxLiveImageSide = 256;
   constexpr std::string_view urgencyStr(Urgency u) noexcept {
     switch (u) {
     case Urgency::Low:
@@ -29,8 +35,6 @@ namespace {
   }
 
   constexpr std::string_view kInlineReplyAction = "inline-reply";
-  constexpr std::string_view kInlineReplyActionPrefix = "inline-reply::";
-  constexpr std::size_t kMaxActionKeyLength = 1024;
 
   bool notificationHasAction(const Notification& notification, std::string_view actionKey) {
     for (std::size_t i = 0; i + 1 < notification.actions.size(); i += 2) {
@@ -67,12 +71,13 @@ namespace {
 
   bool hasSameContent(
       const Notification& notification, NotificationOrigin origin, const std::string& appName,
-      const std::string& summary, const std::string& body
+      const std::string& summary, const std::string& body, const std::string& sender
   ) {
     return notification.origin == origin
         && notification.appName == appName
         && notification.summary == summary
-        && notification.body == body;
+        && notification.body == body
+        && notification.sender == sender;
   }
 
   bool shouldTrackHistory(NotificationOrigin origin, Urgency urgency, bool transient, bool persistInHistory) noexcept {
@@ -189,14 +194,13 @@ void NotificationManager::upsertHistory(
       NotificationHistoryEntry{
           .notification = notification,
           .active = active,
-          .seen = seen,
+          .seen = seen || closeReason == CloseReason::ClosedByCall,
           .closeReason = closeReason,
           .eventSerial = ++m_changeSerial,
       }
   );
 
-  constexpr std::size_t kMaxHistoryEntries = 100;
-  while (!m_liveHistory && m_history.size() > kMaxHistoryEntries) {
+  while (!m_liveHistory && m_history.size() > kNotificationHistoryMaxEntries) {
     const NotificationHistoryEntry evicted = m_history.front();
     emitPendingDBusClose(evicted.notification.id, evicted.closeReason.value_or(CloseReason::Expired));
     m_history.pop_front();
@@ -215,6 +219,10 @@ void NotificationManager::markHistoryClosed(uint32_t id, CloseReason reason) {
 
   NotificationHistoryEntry& entry = m_history[it->second];
   entry.active = false;
+  // The sender withdrew it (e.g. the message was read in the app), so it no longer needs attention.
+  if (reason == CloseReason::ClosedByCall) {
+    entry.seen = true;
+  }
   entry.closeReason = reason;
   entry.eventSerial = ++m_changeSerial;
   schedulePersistHistory();
@@ -280,6 +288,7 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
   auto& body = request.body;
   auto& bodyMarkup = request.bodyMarkup;
   auto& appIcon = request.appIcon;
+  auto& sender = request.sender;
   const Urgency urgency = request.urgency;
   int32_t timeout = request.timeout;
   const NotificationOrigin origin = request.origin;
@@ -299,6 +308,22 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
         kMaxNotificationActions
     );
     actions.resize(kMaxNotificationActions * 2);
+  }
+
+  // Live notifications keep image-data only at display size; unusable metadata cannot be drawn at all.
+  if (imageData.has_value() && !shrinkNotificationImage(*imageData, kMaxLiveImageSide)) {
+    imageData.reset();
+  }
+
+  // Apps that send no icon may still name their desktop entry; use its Icon= as the app icon.
+  if ((!icon.has_value() || icon->empty())
+      && !imageData.has_value()
+      && desktopEntry.has_value()
+      && !desktopEntry->empty()) {
+    if (const auto entry = findNotificationDesktopEntry(*desktopEntry); entry.has_value() && !entry->icon.empty()) {
+      icon = entry->icon;
+      request.iconIsAppIcon = true;
+    }
   }
 
   const auto now = Clock::now();
@@ -347,6 +372,7 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
            || n.body != body
            || n.bodyMarkup != bodyMarkup
            || n.appIcon != appIcon
+           || n.sender != sender
            || n.timeout != timeout
            || n.urgency != urgency
            || n.origin != origin
@@ -354,6 +380,7 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
            || n.dndPolicy != dndPolicy
            || n.actions != actions
            || n.icon != icon
+           || n.iconIsAppIcon != request.iconIsAppIcon
            || n.imageData != imageData
            || n.category != category
            || n.desktopEntry != desktopEntry);
@@ -367,10 +394,14 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
       n.body = std::move(body);
       n.bodyMarkup = std::move(bodyMarkup);
       n.appIcon = std::move(appIcon);
+      if (!sender.empty()) {
+        n.sender = std::move(sender);
+      }
       n.timeout = timeout;
       n.urgency = urgency;
       n.actions = std::move(actions);
       n.icon = std::move(icon);
+      n.iconIsAppIcon = request.iconIsAppIcon;
       n.imageData = std::move(imageData);
       n.category = std::move(category);
       n.desktopEntry = std::move(desktopEntry);
@@ -382,6 +413,11 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
         // Live history keeps it until dismissed. The popup times out on its own clock.
         n.expiryTime.reset();
         n.expiryWallClock.reset();
+      }
+      if (origin == NotificationOrigin::Internal && request.actionHandler) {
+        m_internalActionHandlers[n.id] = std::move(request.actionHandler);
+      } else {
+        m_internalActionHandlers.erase(n.id);
       }
 
       logNotification(n, "updated");
@@ -409,11 +445,20 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
 
   // Suppress immediate duplicate bursts. Later same-content notifications should still be visible.
   for (const auto& existing : std::views::reverse(m_notifications)) {
-    if (hasSameContent(existing, origin, appName, summary, body)
+    if (hasSameContent(existing, origin, appName, summary, body, sender)
         && now - existing.receivedTime < kImplicitDuplicateWindow) {
       logNotification(existing, "duplicate ignored");
       return existing.id;
     }
+  }
+
+  if (m_notifications.size() >= kMaxLiveNotifications) {
+    const auto victim = std::ranges::find_if(m_notifications, [](const Notification& existing) {
+      return existing.urgency != Urgency::Critical;
+    });
+    const uint32_t victimId = (victim != m_notifications.end() ? *victim : m_notifications.front()).id;
+    kLog.debug("live notification cap reached, evicting #{}", victimId);
+    close(victimId, CloseReason::Expired);
   }
 
   const uint32_t id = forcedId.has_value() ? *forcedId : m_nextId++;
@@ -432,10 +477,12 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
           .body = std::move(body),
           .bodyMarkup = std::move(bodyMarkup),
           .appIcon = std::move(appIcon),
+          .sender = std::move(sender),
           .timeout = timeout,
           .urgency = urgency,
           .actions = std::move(actions),
           .icon = std::move(icon),
+          .iconIsAppIcon = request.iconIsAppIcon,
           .imageData = std::move(imageData),
           .category = std::move(category),
           .desktopEntry = std::move(desktopEntry),
@@ -449,6 +496,9 @@ uint32_t NotificationManager::addOrReplace(NotificationRequest request) {
   if (m_liveHistory && dispatch.saveHistory) {
     m_notifications.back().expiryTime.reset();
     m_notifications.back().expiryWallClock.reset();
+  }
+  if (origin == NotificationOrigin::Internal && request.actionHandler) {
+    m_internalActionHandlers.emplace(id, std::move(request.actionHandler));
   }
 
   const auto& n = m_notifications.back();
@@ -527,15 +577,13 @@ uint32_t NotificationManager::addInternal(
   );
 }
 
-void NotificationManager::setInternalActionCallback(ActionInvokeCallback callback) {
-  m_internalActionCallback = std::move(callback);
-}
-
 void NotificationManager::setActionInvokeCallback(ActionInvokeCallback callback) {
   m_actionInvokeCallback = std::move(callback);
 }
 
 void NotificationManager::setCloseCallback(CloseCallback callback) { m_closeCallback = std::move(callback); }
+
+void NotificationManager::setReplyCallback(ReplyCallback callback) { m_replyCallback = std::move(callback); }
 
 bool NotificationManager::hasPendingDBusClose(uint32_t id) const noexcept { return m_pendingDBusClose.contains(id); }
 
@@ -543,57 +591,61 @@ bool NotificationManager::invokeAction(uint32_t id, const std::string& actionKey
   return invokeAction(id, actionKey, {}, closeAfterInvoke);
 }
 
+const Notification* NotificationManager::findInvokable(uint32_t id) const {
+  if (const auto it = m_idToIndex.find(id); it != m_idToIndex.end()) {
+    return &m_notifications[it->second];
+  }
+  if (const auto histIt = m_historyIndex.find(id); histIt != m_historyIndex.end() && hasPendingDBusClose(id)) {
+    return &m_history[histIt->second].notification;
+  }
+  return nullptr;
+}
+
+void NotificationManager::dismissAfterInvoke(uint32_t id) {
+  if (m_idToIndex.contains(id)) {
+    close(id, CloseReason::Dismissed);
+  } else if (const auto histIt = m_historyIndex.find(id); histIt != m_historyIndex.end()) {
+    emitPendingDBusClose(id, CloseReason::Dismissed);
+    m_history[histIt->second].notification.actions.clear();
+    m_history[histIt->second].active = false;
+    ++m_changeSerial;
+    schedulePersistHistory();
+  }
+}
+
 bool NotificationManager::invokeAction(
-    uint32_t id, const std::string& actionKey, std::string activationToken, bool closeAfterInvoke
+    uint32_t id, const std::string& actionKey, const std::string& activationToken, bool closeAfterInvoke
 ) {
   if (actionKey.empty()) {
     return false;
   }
 
-  const Notification* notification = nullptr;
-  if (const auto it = m_idToIndex.find(id); it != m_idToIndex.end()) {
-    notification = &m_notifications[it->second];
-  } else if (const auto histIt = m_historyIndex.find(id); histIt != m_historyIndex.end()) {
-    if (!hasPendingDBusClose(id)) {
-      return false;
-    }
-    notification = &m_history[histIt->second].notification;
-  } else {
+  const Notification* notification = findInvokable(id);
+  if (notification == nullptr) {
     return false;
   }
 
   if (actionKey == kInlineReplyAction) {
-    // This server delivers reply text via invokeInlineReply() as "inline-reply::<text>".
+    // Inline replies are delivered via invokeInlineReply() and the NotificationReplied signal.
     return false;
   }
-  const bool inlineReplyWithPayload = actionKey.starts_with(std::string(kInlineReplyActionPrefix));
-  if (inlineReplyWithPayload) {
-    if (!notificationHasAction(*notification, kInlineReplyAction)) {
-      return false;
-    }
-  } else if (!notificationHasAction(*notification, actionKey)) {
+  if (!notificationHasAction(*notification, actionKey)) {
     return false;
   }
 
   // Internal notifications have no D-Bus owner, so their actions are dispatched in-process instead.
   if (notification->origin == NotificationOrigin::Internal) {
-    if (m_internalActionCallback) {
-      m_internalActionCallback(id, actionKey, activationToken);
+    if (const auto it = m_internalActionHandlers.find(id); it != m_internalActionHandlers.end()) {
+      // Copy: the handler may add notifications and rehash the map.
+      const InternalNotificationActionHandler handler = it->second;
+      handler(actionKey, activationToken);
     }
   } else if (m_actionInvokeCallback) {
-    m_actionInvokeCallback(id, actionKey, activationToken);
+    m_actionInvokeCallback(id, actionKey, activationToken, notification->sender);
   }
 
   if (closeAfterInvoke) {
-    if (m_idToIndex.contains(id)) {
-      (void)close(id, CloseReason::Dismissed);
-    } else if (const auto histIt = m_historyIndex.find(id); histIt != m_historyIndex.end()) {
-      emitPendingDBusClose(id, CloseReason::Dismissed);
-      m_history[histIt->second].notification.actions.clear();
-      m_history[histIt->second].active = false;
-      ++m_changeSerial;
-      schedulePersistHistory();
-    }
+    dismissAfterInvoke(id);
   }
   return true;
 }
@@ -603,26 +655,37 @@ bool NotificationManager::invokeInlineReply(uint32_t id, const std::string& repl
 }
 
 bool NotificationManager::invokeInlineReply(
-    uint32_t id, const std::string& replyText, std::string activationToken, bool closeAfterInvoke
+    uint32_t id, const std::string& replyText, const std::string& activationToken, bool closeAfterInvoke
 ) {
   if (StringUtils::isBlank(replyText)) {
     return false;
   }
 
-  std::string actionKey;
-  actionKey.reserve(kInlineReplyActionPrefix.size() + replyText.size());
-  actionKey.append(kInlineReplyActionPrefix);
-  actionKey.append(StringUtils::truncateUtf8(replyText, kMaxActionKeyLength - kInlineReplyActionPrefix.size()));
-  return invokeAction(id, actionKey, std::move(activationToken), closeAfterInvoke);
+  const Notification* notification = findInvokable(id);
+  if (notification == nullptr || !notificationHasAction(*notification, kInlineReplyAction)) {
+    return false;
+  }
+
+  if (notification->origin == NotificationOrigin::External && m_replyCallback) {
+    m_replyCallback(id, replyText, activationToken, notification->sender);
+  }
+
+  if (closeAfterInvoke) {
+    dismissAfterInvoke(id);
+  }
+  return true;
 }
 
 void NotificationManager::emitPendingDBusClose(uint32_t id, CloseReason reason) {
-  if (!m_pendingDBusClose.contains(id)) {
+  const auto it = m_pendingDBusClose.find(id);
+  if (it == m_pendingDBusClose.end()) {
     return;
   }
-  m_pendingDBusClose.erase(id);
+  const std::string sender = std::move(it->second);
+  m_pendingDBusClose.erase(it);
+  m_internalActionHandlers.erase(id);
   if (m_closeCallback) {
-    m_closeCallback(id, reason);
+    m_closeCallback(id, reason, sender);
   }
 }
 
@@ -644,7 +707,9 @@ bool NotificationManager::close(uint32_t id, CloseReason reason) {
       if (reason == CloseReason::Dismissed && !m_keepDismissedInHistory) {
         removeHistoryEntry(id);
       } else {
+        const bool hadUnreadBefore = computeHasUnreadNotificationHistory();
         markHistoryClosed(id, reason);
+        notifyUnreadStateChangedIfNeeded(hadUnreadBefore);
       }
       return true;
     }
@@ -685,12 +750,15 @@ bool NotificationManager::close(uint32_t id, CloseReason reason) {
     cb(closed, NotificationEvent::Closed);
   }
 
-  const bool deferDBusClose =
-      !m_liveHistory && reason == CloseReason::Expired && notificationHasInvokableActions(closed);
+  const bool deferDBusClose = !m_liveHistory && saveHistory && reason == CloseReason::Expired && notificationHasInvokableActions(closed);
+  // A deferred close stays invokable from history, so its handler must outlive the live notification.
+  if (!deferDBusClose || !m_historyIndex.contains(id)) {
+    m_internalActionHandlers.erase(id);
+  }
   if (deferDBusClose) {
-    m_pendingDBusClose.insert(id);
+    m_pendingDBusClose.emplace(id, closed.sender);
   } else if (m_closeCallback) {
-    m_closeCallback(id, reason);
+    m_closeCallback(id, reason, closed.sender);
   }
 
   if (!historyHandledUnreadChange) {
@@ -703,6 +771,11 @@ bool NotificationManager::close(uint32_t id, CloseReason reason) {
 const std::deque<Notification>& NotificationManager::all() const noexcept { return m_notifications; }
 
 const std::deque<NotificationHistoryEntry>& NotificationManager::history() const noexcept { return m_history; }
+
+const NotificationHistoryEntry* NotificationManager::findHistoryEntry(uint32_t id) const noexcept {
+  const auto it = m_historyIndex.find(id);
+  return it != m_historyIndex.end() && it->second < m_history.size() ? &m_history[it->second] : nullptr;
+}
 
 std::uint64_t NotificationManager::changeSerial() const noexcept { return m_changeSerial; }
 
@@ -752,6 +825,7 @@ void NotificationManager::clearHistory() {
     }
     return;
   }
+  m_historyCleared = true;
   if (m_history.empty()) {
     return;
   }
@@ -833,7 +907,7 @@ void NotificationManager::pauseExpiry(uint32_t id) {
 void NotificationManager::setHistoryRetentionHours(int hours) {
   m_historyRetentionHours = hours;
   if (hours > 0) {
-    m_historyRetentionTimer.startRepeating(std::chrono::seconds(60), [this]() { cleanupOldHistoryEntries(); });
+    m_historyRetentionTimer.startRepeating(std::chrono::seconds(60), [this] { cleanupOldHistoryEntries(); });
   } else {
     m_historyRetentionTimer.stop();
   }
@@ -902,6 +976,12 @@ NotificationManager::ExternalNotificationDispatch NotificationManager::evaluateE
 uint32_t NotificationManager::suppressExternal(std::string_view appName, Urgency urgency) {
   const uint32_t id = m_nextId++;
   m_suppressedIds.insert(id);
+  // shortcut: senders rarely close suppressed ids, so only the newest 512 stay closable; raise if that bites.
+  m_suppressedOrder.push_back(id);
+  if (m_suppressedOrder.size() > 512) {
+    m_suppressedIds.erase(m_suppressedOrder.front());
+    m_suppressedOrder.pop_front();
+  }
   kLog.debug("notification suppressed #{} from=\"{}\" urgency={}", id, appName, urgencyStr(urgency));
   return id;
 }
@@ -948,49 +1028,158 @@ void NotificationManager::schedulePersistHistory() {
     return;
   }
   m_persistScheduled = true;
-  DeferredCall::callLater([this]() {
+  DeferredCall::callLater([this] {
     m_persistScheduled = false;
     persistHistoryToDisk();
   });
+}
+
+namespace {
+  std::filesystem::path historyPath() {
+    const auto dir = FileUtils::stateDir();
+    return dir.empty() ? std::filesystem::path{} : std::filesystem::path(dir) / "notification_history.enc";
+  }
+} // namespace
+
+bool NotificationManager::hasEncryptedHistory() const {
+  const auto path = historyPath();
+  std::error_code ec;
+  const bool exists = !path.empty() && std::filesystem::exists(path, ec);
+  return exists || static_cast<bool>(ec);
 }
 
 void NotificationManager::persistHistoryToDisk() {
   if (m_liveHistory) {
     return; // Live history is never kept across restarts.
   }
-  const std::string dir = FileUtils::stateDir();
-  if (dir.empty()) {
+  const auto path = historyPath();
+  if (path.empty() || !m_historyWritable || !m_historyKey) {
     return;
   }
-  std::filesystem::path path(dir);
-  std::error_code ec;
-  std::filesystem::create_directories(path, ec);
-  path /= "notification_history.json";
-  (void)saveNotificationHistoryToFile(path, m_history, m_nextId, m_changeSerial);
+  if (saveNotificationHistoryToFile(path, m_history, m_nextId, m_changeSerial, *m_historyKey)
+      && m_historyKeyProvider != nullptr) {
+    m_historyKeyProvider->noteEncryptedDataExists();
+  }
+}
+
+void NotificationManager::syncHistoryPersistence(security::StorageKeyProvider& provider) {
+  m_historyKeyProvider = &provider;
+  m_historyKey.reset();
+  m_historyWritable = false;
+  m_historyNeedsRecovery = provider.state() == security::StorageKeyState::MissingKey;
+  if (provider.state() != security::StorageKeyState::Ready) {
+    loadPersistedHistory();
+    return;
+  }
+  m_historyKey = provider.deriveKey(security::StorageKeyPurpose::NotificationHistory);
+  if (!m_historyKey) {
+    return;
+  }
+  loadPersistedHistory();
+  if (hasEncryptedHistory()) {
+    provider.noteEncryptedDataExists();
+  }
+  if (m_historyWritable) {
+    persistHistoryToDisk();
+  }
 }
 
 void NotificationManager::loadPersistedHistory() {
-  const std::string dir = FileUtils::stateDir();
-  if (dir.empty()) {
+  const auto path = historyPath();
+  if (path.empty()) {
     return;
   }
-  std::filesystem::path path(dir);
-  path /= "notification_history.json";
-  std::uint32_t nextId = m_nextId;
-  std::uint64_t serial = m_changeSerial;
+  if (!secureNotificationHistory(path)) {
+    kLog.warn("could not secure existing notification history");
+    return;
+  }
+  if (!m_historyKey) {
+    return;
+  }
+  std::uint32_t nextId = 1;
+  std::uint64_t serial = 0;
   std::deque<NotificationHistoryEntry> loaded;
-  if (!loadNotificationHistoryFromFile(path, loaded, nextId, serial)) {
+  if (!loadNotificationHistoryFromFile(path, loaded, nextId, serial, *m_historyKey)) {
+    m_historyNeedsRecovery = true;
+    kLog.warn("notification persistence disabled; saved history was preserved");
     return;
   }
-  std::erase_if(loaded, [](const NotificationHistoryEntry& entry) { return !shouldRetainHistoryEntry(entry); });
-  m_history = std::move(loaded);
-  m_nextId = nextId;
-  m_changeSerial = serial;
-  rebuildHistoryIndex();
+  m_historyWritable = true;
+  m_historyNeedsRecovery = false;
+  if (!m_historyLoaded) {
+    std::erase_if(loaded, [](const NotificationHistoryEntry& entry) { return !shouldRetainHistoryEntry(entry); });
+    if (m_historyCleared) {
+      loaded.clear();
+    }
+    const bool hasSessionNotifications = !m_notifications.empty() || !m_history.empty();
+    m_nextId = std::max(m_nextId, nextId);
+    m_changeSerial = std::max(m_changeSerial, serial);
+    if (hasSessionNotifications) {
+      // Restored ids must not collide with notifications received while the keyring was locked.
+      for (auto& entry : loaded) {
+        entry.notification.id = m_nextId++;
+      }
+      for (auto& entry : m_history) {
+        entry.eventSerial = ++m_changeSerial;
+      }
+    }
+    for (auto& entry : m_history) {
+      loaded.push_back(std::move(entry));
+    }
+    while (loaded.size() > kNotificationHistoryMaxEntries) {
+      loaded.pop_front();
+    }
+    m_history = std::move(loaded);
+    m_historyLoaded = true;
+    rebuildHistoryIndex();
+    cleanupOldHistoryEntries();
+    if (m_stateCallback) {
+      m_stateCallback();
+    }
+  }
+}
+
+void NotificationManager::retryHistoryPersistence() {
+  if (m_historyKeyProvider != nullptr) {
+    m_historyKeyProvider->retry();
+  }
+}
+
+bool NotificationManager::clearEncryptedHistoryForRecovery() {
+  m_historyKey.reset();
+  m_historyWritable = false;
+  const auto path = historyPath();
+  if (path.empty()) {
+    return false;
+  }
+  auto legacyPath = path;
+  legacyPath.replace_extension(".json");
+  std::error_code ec;
+  for (const auto& file : {path, legacyPath, std::filesystem::path(legacyPath.string() + ".tmp")}) {
+    std::filesystem::remove(file, ec);
+    if (ec) {
+      return false;
+    }
+  }
+  std::filesystem::remove_all(path.parent_path() / "notification_history_assets", ec);
+  if (ec) {
+    return false;
+  }
+  clearHistory();
+  m_historyLoaded = true;
+  m_historyNeedsRecovery = false;
+  if (m_stateCallback) {
+    m_stateCallback();
+  }
+  return true;
 }
 
 void NotificationManager::flushPersistedHistory() {
-  const std::vector<uint32_t> pending(m_pendingDBusClose.begin(), m_pendingDBusClose.end());
+  std::vector<uint32_t> pending;
+  pending.reserve(m_pendingDBusClose.size());
+  for (const auto& [id, sender] : m_pendingDBusClose) {
+    pending.push_back(id);
+  }
   for (const uint32_t id : pending) {
     emitPendingDBusClose(id, CloseReason::Expired);
   }

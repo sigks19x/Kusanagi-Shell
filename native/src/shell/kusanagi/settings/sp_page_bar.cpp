@@ -195,7 +195,7 @@ namespace kusanagi::sp {
         m_bg->setSize(92.0F, 92.0F);
         if (!m_loaded && !m_iconPath.empty()) {
           m_loaded = true;
-          m_hasIcon = m_icon->setSourceFile(renderer, m_iconPath, 72);
+          m_hasIcon = m_icon->setSourceFile(renderer, m_iconPath, {.targetSize = 72});
         }
         m_icon->setVisible(m_hasIcon);
         m_letterTile->setVisible(!m_hasIcon);
@@ -431,14 +431,33 @@ namespace kusanagi::sp {
 
   void buildBarClassic(Column& col) {
     {
-      auto* g = col.add<Group>("Style");
+      // The bar exactly as the shell builds it from these options, with live clock, stats and workspaces.
+      auto* g = col.add<Group>("Your bar", "Live — every change below shows up here and on screen at once.", 0xf04e9);
+      g->add<BarPreview>([]() {
+                           const json bars = legacyBars();
+                           return bars.is_array() && !bars.empty() ? bars[0] : json::object();
+                         },
+                         [](float) {
+                           const float size = get<float>("bar.height", 26.0F);
+                           return std::round((size + 16.0F) * 0.85F) + 6.0F;
+                         },
+                         BarPreviewOpts{.screenW = [](float w) { return std::round(w / 0.85F); }});
+    }
+
+    auto* grid = col.add<Grid>(2, 14.0F, 330.0F);
+    {
+      auto* g = grid->add<Group>("Style & position", "", 0xf0e09);
       g->add<Segmented>(bind("bar.style"),
                         std::vector<Option>{{"Islands", "islands"}, {"Solid", "solid"}, {"Floating", "floating"}, {"Clear", "clear"}}, 0.0F);
-      g->add<Row>("Position", std::make_unique<Segmented>(bind("bar.position"), std::vector<Option>{{"Top", "top"}, {"Bottom", "bottom"}}, 220.0F));
-      g->add<Row>("Layout", "where the workspaces and the clock sit",
-                  std::make_unique<Segmented>(bind("bar.layout"),
-                                              std::vector<Option>{{"Workspaces · Clock", "classic"}, {"Clock · Workspaces", "centered"}}, 340.0F, 10.0F));
+      g->add<Row>("Edge", std::make_unique<Segmented>(bind("bar.position"), std::vector<Option>{{"Top", "top"}, {"Bottom", "bottom"}}, 170.0F));
+      g->add<Text>("Layout", TextOpts{.px = 11.0F, .bold = true, .color = dim()});
+      g->add<Segmented>(bind("bar.layout"), std::vector<Option>{{"Workspaces · Clock", "classic"}, {"Clock · Workspaces", "centered"}}, 0.0F, 10.0F);
+    }
+    {
+      auto* g = grid->add<Group>("Size & background", "", 0xf0e5d);
       g->add<Row>("Height", std::make_unique<Stepper>(bind("bar.height"), StepperOpts{.from = 24, .to = 40, .step = 2, .suffix = "px"}));
+      g->add<Row>("Text size", "icons scale along", std::make_unique<Stepper>(bind("bar.fontSize"), StepperOpts{.from = 9, .to = 14, .suffix = "px"}));
+      g->add<Row>("Tray icons", std::make_unique<Stepper>(bind("bar.trayIconSize"), StepperOpts{.from = 10, .to = 22, .suffix = "px"}));
       g->add<Slider>(bind("bar.opacity"), SliderOpts{
                                               .icon = 0xf050e,
                                               .label = "Background",
@@ -454,45 +473,41 @@ namespace kusanagi::sp {
                                              .text = [](const json& v) { return jsNum(v) + "px"; },
                                              .step = 1.0F / 12.0F,
                                          });
-      g->add<Row>("Outline the islands", std::make_unique<Switch>(bind("bar.outline")));
-      g->add<Row>("Accent labels", "CPU / RAM / GPU and the icons in your accent colour", std::make_unique<Switch>(bind("bar.accentLabels")));
-      g->add<Row>("Text size", "icons scale along", std::make_unique<Stepper>(bind("bar.fontSize"), StepperOpts{.from = 9, .to = 14, .suffix = "px"}));
-      g->add<Row>("Tray icon size", std::make_unique<Stepper>(bind("bar.trayIconSize"), StepperOpts{.from = 10, .to = 22, .suffix = "px"}));
-      g->add<Row>("Grow on hover", std::make_unique<Switch>(bind("bar.hoverGrow")));
     }
     {
-      auto* g = col.add<Group>("Clock");
-      g->add<Segmented>(bind("bar.clock"),
-                        std::vector<Option>{{"20:31", "HH:mm"}, {"20:31:07", "HH:mm:ss"}, {"8:31 PM", "h:mm AP"}, {"Fri 20:31", "ddd HH:mm"},
-                                            {"2 Oct 20:31", "d MMM HH:mm"}},
-                        0.0F);
-      g->add<Row>("Bold", std::make_unique<Switch>(bind("bar.clockBold")));
-      g->add<Row>("Custom format", "Qt date format — HH mm ss · h AP · ddd dddd · d MMM yyyy", textField("bar.clock", 200.0F));
-    }
-    {
-      auto* g = col.add<Group>("Modules", "What sits on the right side of the bar.");
-      auto* flow = g->add<Flow>(6.0F);
+      auto* g = grid->add<Group>("Modules", "What sits on the right side.", 0xf0570);
       struct M {
         const char* key;
         const char* label;
-        char32_t icon;
       };
-      for (const M& m : {M{"title", "Window title", 0xf05b1}, M{"media", "Media", 0xf075a}, M{"cpu", "CPU", 0xf0ee0}, M{"ram", "RAM", 0xf035b},
-                         M{"gpu", "GPU", 0xf08ae}, M{"temp", "Temperature", 0xf050f}, M{"volume", "Volume", 0xf057e},
-                         M{"network", "Network", 0xf0200}, M{"tray", "Tray", 0xf003b}, M{"power", "Power", 0xf0425}}) {
-        const std::string path = std::string("bar.modules.") + m.key;
-        flow->add<Chip>(m.label, m.icon)->onWhen([path]() { return truthy(value(path)); })->onClick([path]() { set(path, !truthy(value(path))); });
+      for (const M& m : {M{"title", "Window title"}, M{"media", "Media"}, M{"cpu", "CPU"}, M{"ram", "RAM"}, M{"gpu", "GPU"},
+                         M{"temp", "Temperature"}, M{"volume", "Volume"}, M{"network", "Network"}, M{"tray", "Tray"}, M{"power", "Power"}}) {
+        g->add<Row>(m.label, std::make_unique<Switch>(bind(std::string("bar.modules.") + m.key)));
       }
     }
     {
-      auto* g = col.add<Group>("Scrolling");
+      auto* g = grid->add<Group>("Clock", "", 0xf0954);
+      auto* flow = g->add<Flow>(6.0F);
+      for (const auto& [label, fmt] : std::vector<std::pair<std::string, std::string>>{
+               {"20:31", "HH:mm"}, {"20:31:07", "HH:mm:ss"}, {"8:31 PM", "h:mm AP"}, {"Fri 20:31", "ddd HH:mm"}, {"2 Oct 20:31", "d MMM HH:mm"}}) {
+        flow->addItem(choiceChip(label, "bar.clock", fmt));
+      }
+      g->add<Row>("Bold", std::make_unique<Switch>(bind("bar.clockBold")));
+      g->add<Row>("Format", "HH mm ss · h AP · ddd · d MMM yyyy", textField("bar.clock", 130.0F));
+      g->add<Text>("Details", TextOpts{.px = 11.0F, .bold = true, .color = dim(), .topPadding = 6.0F});
+      g->add<Row>("Outline the islands", std::make_unique<Switch>(bind("bar.outline")));
+      g->add<Row>("Accent labels", "stats and icons in your accent", std::make_unique<Switch>(bind("bar.accentLabels")));
+      g->add<Row>("Grow on hover", std::make_unique<Switch>(bind("bar.hoverGrow")));
+    }
+    {
+      auto* g = col.add<Group>("Scrolling", "", 0xf0d5e);
       const std::vector<Option> what{{"Volume", "volume"}, {"Workspaces", "workspaces"}, {"Nothing", "none"}};
       g->add<Row>("On the clock", std::make_unique<Segmented>(bind("bar.scrollClock"), what, 300.0F));
       g->add<Row>("On the right side", "media, stats, network, power", std::make_unique<Segmented>(bind("bar.scrollStats"), what, 300.0F));
       g->add<Row>("Volume step", std::make_unique<Stepper>(bind("bar.volumeStep"), StepperOpts{.from = 1, .to = 20, .suffix = "%"}));
     }
     {
-      auto* g = col.add<Group>("Media");
+      auto* g = col.add<Group>("Media", "", 0xf075a);
       g->add<Row>("Controls on hover", "cover, seek bar, prev / play / next", std::make_unique<Switch>(bind("bar.mediaPopup")));
       g->add<Row>("Scroll long titles", std::make_unique<Switch>(bind("bar.marquee")));
       g->add<Row>("Window title width", std::make_unique<Stepper>(bind("bar.titleWidth"), StepperOpts{.from = 20, .to = 120, .step = 10, .suffix = " ch"}));

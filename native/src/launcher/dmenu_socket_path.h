@@ -9,6 +9,6 @@ namespace kusanagi::launcher {
     std::string error;
   };
 
-  [[nodiscard]] DmenuSocketPathResult resolveDmenuSocketPath();
+  DmenuSocketPathResult resolveDmenuSocketPath();
 
 } // namespace kusanagi::launcher

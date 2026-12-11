@@ -3,7 +3,7 @@
 
 #include "core/deferred_call.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "core/timer_manager.h"
 #include "shell/control_center/control_center_services.h"
 #include "shell/kusanagi/kusanagi_style.h"
@@ -26,6 +26,7 @@ namespace kusanagi::sp {
     constexpr const char* kDefaults = R"JSON({
       "look": { "font": "JetBrainsMono Nerd Font", "radius": 16, "accent": "", "palette": "wallpaper", "animSpeed": 1.0,
                 "shadows": true, "preload": true, "bounce": 1.0, "backdrop": 0.25, "borders": true, "borderAccent": false },
+      "accessibility": { "uiScale": 1.0, "fontScale": 1.0, "highContrast": false },
       "bar": { "style": "islands", "position": "top", "height": 28, "layout": "classic", "accentLabels": false,
                "opacity": 0.5, "radius": 10, "fontSize": 11, "outline": false, "clock": "HH:mm", "clockBold": true, "trayIconSize": 14,
                "hoverGrow": true, "scrollClock": "volume", "scrollStats": "volume", "volumeStep": 5,

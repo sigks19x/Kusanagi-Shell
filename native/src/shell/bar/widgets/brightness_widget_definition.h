@@ -3,4 +3,4 @@
 #include "shell/bar/widget_definition.h"
 #include "shell/bar/widgets/brightness_widget.h"
 
-[[nodiscard]] const kusanagi::bar::WidgetDefinition<BrightnessWidget::Options>& brightnessWidgetDefinition();
+const kusanagi::bar::WidgetDefinition<BrightnessWidget::Options>& brightnessWidgetDefinition();

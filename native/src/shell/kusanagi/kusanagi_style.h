@@ -2,7 +2,7 @@
 
 // Kusanagi's look for native surfaces: the live settings.json, colour tokens and motion.
 // Colour tokens map onto the palette as accent = primary, accent2 = secondary, ok = tertiary, danger = error,
-// panel = surface, card = surface_variant, text = on_surface, dim = on_surface_variant, faint = outline.
+// panel = surface, card = surface_container, text = on_surface, dim = on_surface_variant, faint = outline_variant.
 
 #include "ui/palette.h"
 

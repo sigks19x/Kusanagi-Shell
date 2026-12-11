@@ -106,8 +106,7 @@ namespace kusanagi::cp {
     const float iw = std::max(1.0F, w - left - 14.0F);
     if (m_look.password) {
       // Password mask: one bullet advance per character, drawn as a small dot.
-      const auto bullet = renderer.measureText("•", m_look.fontPx, FontWeight::Normal, 0.0F, 1, TextAlign::Start,
-                                               kusanagi::font());
+      const auto bullet = renderer.measureText("•", m_look.fontPx, TextFont{.weight = FontWeight::Normal, .family = std::string(kusanagi::font())}, 0.0F, 1, TextAlign::Start);
       const float dot = bullet.inkRight - bullet.inkLeft;
       m_input->setPasswordMaskMetrics(std::round(bullet.width), dot > 0.0F ? dot * 1.25F : m_look.fontPx * 0.36F);
     }

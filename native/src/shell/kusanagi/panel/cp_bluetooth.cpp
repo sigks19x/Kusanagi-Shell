@@ -329,7 +329,7 @@ namespace kusanagi {
     bool changed = m_icon->setText(cp::utf8(!on ? 0xf00b2 : !connected.empty() ? 0xf00b1 : 0xf00af));
     m_icon->setColor(on ? cp::accent() : cp::dim());
     std::string status;
-    if (st.rfkillSoftBlocked || st.rfkillHardBlocked) {
+    if (st.rfkillSoftBlocked) {
       status = "Blocked — switch it on to unblock";
     } else if (!on) {
       status = "Off";

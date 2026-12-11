@@ -7,7 +7,7 @@
 #include "core/timer_manager.h"
 #include "shell/bar/widget.h"
 #include "shell/bar/widgets/kusanagi_box.h"
-#include "wayland/wayland_toplevels.h"
+#include "shell/wayland/wayland_toplevels.h"
 
 #include <nlohmann/json.hpp>
 

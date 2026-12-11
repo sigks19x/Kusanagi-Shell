@@ -4,7 +4,7 @@
 #include "core/deferred_call.h"
 #include "core/input/key_modifiers.h"
 #include "core/log.h"
-#include "core/process/process.h"
+#include "system/process.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
@@ -565,7 +565,7 @@ void KusanagiWallpaperPanel::setWallpaper(const std::string& path) {
   if (out) out << path << "\n";
 }
 
-bool KusanagiWallpaperPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit) {
+bool KusanagiWallpaperPanel::handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool /*repeat*/) {
   if (!pressed || preedit) return false;
   const int cols = static_cast<int>(std::max<std::size_t>(1, m_columns));
   switch (sym) {

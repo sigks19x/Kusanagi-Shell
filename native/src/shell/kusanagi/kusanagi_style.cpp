@@ -87,9 +87,9 @@ namespace kusanagi {
     static const std::map<std::string, ColorRole> roles{
         {"accent", ColorRole::Primary},       {"accent2", ColorRole::Secondary},
         {"text", ColorRole::OnSurface},       {"fg", ColorRole::OnSurface},
-        {"dim", ColorRole::OnSurfaceVariant}, {"faint", ColorRole::Outline},
+        {"dim", ColorRole::OnSurfaceVariant}, {"faint", ColorRole::OutlineVariant},
         {"bg", ColorRole::Surface},           {"panel", ColorRole::Surface},
-        {"card", ColorRole::SurfaceVariant},  {"border", ColorRole::SurfaceVariant},
+        {"card", ColorRole::SurfaceContainer}, {"border", ColorRole::SurfaceContainer},
         {"danger", ColorRole::Error},         {"ok", ColorRole::Tertiary},
     };
     if (const auto it = roles.find(token); it != roles.end()) return colorSpecFromRole(it->second, a);
